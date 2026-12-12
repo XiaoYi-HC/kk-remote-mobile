@@ -15,7 +15,9 @@ import Photos
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    initialLink = launchOptions?[.url]?.absoluteString
+    if let launchUrl = launchOptions?[.url] as? URL {
+      initialLink = launchUrl.absoluteString
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
