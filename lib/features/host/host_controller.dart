@@ -318,6 +318,11 @@ class HostShareController extends ChangeNotifier {
     if (value && _sharing && _micStream == null) {
       try {
         await _ensureMic();
+        // 首次授权麦克风后需要重启前台服务，补上 microphone 类型，
+        // 否则 Android 11+ 在后台采集麦克风会被系统拒绝。
+        if (Platform.isAndroid) {
+          await _services.native.startScreenShareService();
+        }
       } catch (err) {
         error = '无法打开麦克风：$err';
       }
