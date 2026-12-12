@@ -7,6 +7,7 @@ class RemoteToolbar extends StatefulWidget {
     super.key,
     required this.keyboardVisible,
     required this.gamepadVisible,
+    required this.microphoneEnabled,
     required this.viewOnly,
     required this.antiTouch,
     required this.recording,
@@ -17,6 +18,7 @@ class RemoteToolbar extends StatefulWidget {
     required this.onDisconnect,
     required this.onKeyboard,
     required this.onGamepad,
+    required this.onMicrophone,
     required this.onFiles,
     required this.onSystemActions,
     required this.onDisplaySwitch,
@@ -38,6 +40,7 @@ class RemoteToolbar extends StatefulWidget {
 
   final bool keyboardVisible;
   final bool gamepadVisible;
+  final bool microphoneEnabled;
   final bool viewOnly;
   final bool antiTouch;
   final bool recording;
@@ -52,6 +55,7 @@ class RemoteToolbar extends StatefulWidget {
   final VoidCallback onDisconnect;
   final VoidCallback onKeyboard;
   final VoidCallback onGamepad;
+  final VoidCallback onMicrophone;
   final VoidCallback onFiles;
   final VoidCallback onSystemActions;
   final VoidCallback onDisplaySwitch;
@@ -88,6 +92,13 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         icon: Icons.keyboard_alt_outlined,
         active: widget.keyboardVisible,
         onTap: widget.onKeyboard,
+      ),
+      _ToolItem(
+        label: widget.microphoneEnabled ? '麦克风开' : '麦克风',
+        icon: widget.microphoneEnabled ? Icons.mic_rounded : Icons.mic_off_rounded,
+        active: widget.microphoneEnabled,
+        color: widget.microphoneEnabled ? AppColors.primary : null,
+        onTap: widget.onMicrophone,
       ),
       _ToolItem(
         label: '游戏按键',

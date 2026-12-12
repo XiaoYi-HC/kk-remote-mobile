@@ -1074,6 +1074,19 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 ),
                                 const SizedBox(width: 6),
                                 _circleButton(
+                                  icon: session.microphoneEnabled
+                                      ? Icons.mic_rounded
+                                      : Icons.mic_off_rounded,
+                                  tooltip: session.microphoneEnabled ? '关闭麦克风' : '开启麦克风',
+                                  color: session.microphoneEnabled
+                                      ? AppColors.primary
+                                      : Colors.white70,
+                                  background: session.microphoneEnabled
+                                      ? AppColors.primary.withAlpha(60)
+                                      : null,
+                                  onTap: _toggleMicrophone,
+                                ),
+                                _circleButton(
                                   icon: Icons.monitor_rounded,
                                   tooltip: '切换显示器',
                                   onTap: _openDisplaySwitch,
@@ -1121,6 +1134,23 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
+                  // 右上角固定位置显示“对方正在讲话”，停止讲话后自动消失。
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 52, right: 12),
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          child: session.remoteSpeaking
+                              ? _buildSpeakingBadge(session)
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ),
                   AnimatedPadding(
                     duration: const Duration(milliseconds: 160),
                     curve: Curves.easeOut,
@@ -1161,6 +1191,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                           RemoteToolbar(
                             keyboardVisible: _keyboardVisible,
                             gamepadVisible: _gamepadVisible,
+                            microphoneEnabled: session.microphoneEnabled,
                             viewOnly: session.viewOnly,
                             antiTouch: session.antiTouch,
                             recording: session.recording,
@@ -1171,6 +1202,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                             onDisconnect: _requestLeave,
                             onKeyboard: _toggleKeyboard,
                             onGamepad: _toggleGamepad,
+                            onMicrophone: _toggleMicrophone,
                             onFiles: _openFiles,
                             onSystemActions: _openSystemActions,
                             onDisplaySwitch: _openDisplaySwitch,
@@ -1254,11 +1286,99 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     return '当前网络';
   }
 
+  Future<void> _toggleMicrophone() async {
+    final before = _session.microphoneEnabled;
+    await _session.toggleMicrophone();
+    if (!mounted) return;
+    if (_session.microphoneEnabled) {
+      _showMessage('麦克风已开启，对方可以听到你的声音');
+    } else if (before) {
+      _showMessage('麦克风已关闭');
+    } else if (_session.connectionNotice.contains('麦克风')) {
+      _showMessage(_session.connectionNotice);
+    }
+  }
+
+  Widget _buildSpeakingBadge(RemoteSessionProvider session) {
+    return Container(
+      key: const ValueKey('remote-speaking'),
+      constraints: const BoxConstraints(maxWidth: 200),
+      padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
+      decoration: BoxDecoration(
+        color: Colors.black.withAlpha(190),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.primary.withAlpha(130)),
+        boxShadow: [
+          BoxShadow(color: AppColors.primary.withAlpha(45), blurRadius: 12),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: [AppColors.primary, AppColors.primaryDark],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Text(
+              session.remoteSpeakerInitial,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  session.remoteSpeakerName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.graphic_eq_rounded, size: 11, color: AppColors.primary),
+                    SizedBox(width: 3),
+                    Text(
+                      '对方正在讲话',
+                      style: TextStyle(fontSize: 10, color: AppColors.primary),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _circleButton({
     required IconData icon,
     required String tooltip,
     required VoidCallback onTap,
     String? badge,
+    Color? color,
+    Color? background,
   }) {
     return Semantics(
       button: true,
@@ -1270,14 +1390,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           height: 30,
           margin: const EdgeInsets.only(left: 6),
           decoration: BoxDecoration(
-            color: Colors.black.withAlpha(140),
+            color: background ?? Colors.black.withAlpha(140),
             shape: BoxShape.circle,
             border: Border.all(color: Colors.white12),
           ),
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Icon(icon, size: 15, color: Colors.white70),
+              Icon(icon, size: 15, color: color ?? Colors.white70),
               if (badge != null)
                 Positioned(
                   right: 1,

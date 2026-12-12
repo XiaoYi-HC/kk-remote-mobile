@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/utils/json_utils.dart';
 import '../../../data/models/remote.dart';
@@ -23,6 +25,8 @@ class PeerConnectionManager {
   RTCPeerConnection? _pc;
   RTCVideoRenderer? _renderer;
   MediaStream? _remoteStream;
+  MediaStream? _micStream;
+  RTCRtpSender? _micSender;
   final Map<String, RTCDataChannel> _channels = {};
   final List<Map<String, dynamic>> _controlQueue = [];
   final List<RTCIceCandidate> _pendingIce = [];
@@ -91,11 +95,11 @@ class PeerConnectionManager {
         kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
         init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
       );
-      // 同时声明音频 recvonly，否则 answer 里不会出现音频 m-line，
-      // 被控端即使采集了系统声音也无法下发给手机。
+      // 同时声明音频 transceiver：既用于接收被控端声音，也用于上行手机麦克风。
+      // 必须在 offer 前确定为 sendrecv 并挂好本地轨道，否则后续开启麦克风需要重新协商。
       await pc.addTransceiver(
         kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
-        init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
+        init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
       );
     } catch (error) {
       if (kDebugMode) debugPrint('addTransceiver failed: $error');
@@ -151,6 +155,7 @@ class PeerConnectionManager {
     await _createDataChannel('clipboard');
     await _createDataChannel('stats');
     await _createDataChannel('meta');
+    await _prepareMicrophone();
     _startStatsPolling();
   }
 
@@ -291,7 +296,97 @@ class PeerConnectionManager {
 
   void _startStatsPolling() {
     _statsTimer?.cancel();
-    _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) => pollStats());
+    // 700ms 轮询兼顾指标刷新与“对方正在讲话”的提示延迟。
+    _statsTimer = Timer.periodic(const Duration(milliseconds: 700), (_) => pollStats());
+  }
+
+  bool micEnabled = false;
+  bool micAvailable = false;
+  String micError = '';
+  bool _remoteSpeaking = false;
+  DateTime? _lastVoiceAt;
+  int _lastAudioBytes = 0;
+  DateTime? _lastAudioAt;
+  void Function(bool speaking)? onRemoteSpeakingChanged;
+
+  bool get remoteSpeaking => _remoteSpeaking;
+
+  /// 采集手机麦克风并挂到已有的音频 transceiver 上（默认静音，由用户手动开启）。
+  Future<void> _prepareMicrophone() async {
+    if (!(Platform.isAndroid || Platform.isIOS)) return;
+    final pc = _pc;
+    if (pc == null || _micStream != null) return;
+    try {
+      final status = await Permission.microphone.request();
+      if (!status.isGranted) {
+        micError = status.isPermanentlyDenied ? '麦克风权限已被禁用，请到系统设置中开启' : '未获得麦克风权限';
+        _log(micError);
+        return;
+      }
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': {
+          'echoCancellation': true,
+          'noiseSuppression': true,
+          'autoGainControl': true,
+        },
+        'video': false,
+      });
+      final tracks = stream.getAudioTracks();
+      if (tracks.isEmpty) {
+        micError = '未检测到可用的麦克风';
+        await stream.dispose();
+        return;
+      }
+      final track = tracks.first;
+      // 默认静音：用户点击麦克风按钮时才真正上行声音。
+      track.enabled = false;
+      final transceivers = await pc.getTransceivers();
+      for (final transceiver in transceivers) {
+        final kind = transceiver.receiver.track?.kind ?? '';
+        if (kind == 'audio') {
+          await transceiver.setDirection(TransceiverDirection.SendRecv);
+          await transceiver.sender.replaceTrack(track);
+          _micSender = transceiver.sender;
+          break;
+        }
+      }
+      if (_micSender == null) {
+        // 没有音频 transceiver 时补一个，保证麦克风仍可上行。
+        final transceiver = await pc.addTransceiver(
+          track: track,
+          kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+          init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+        );
+        _micSender = transceiver.sender;
+      }
+      _micStream = stream;
+      micAvailable = true;
+      micError = '';
+      _log('麦克风已就绪（默认静音）');
+    } catch (error) {
+      micError = '麦克风初始化失败：$error';
+      _log(micError);
+    }
+  }
+
+  /// 开启/关闭麦克风上行。轨道在建立连接时已挂载，这里只切换 enabled，
+  /// 无需重新协商，切换即时生效。
+  Future<bool> setMicrophoneEnabled(bool enabled) async {
+    if (enabled && _micStream == null) {
+      await _prepareMicrophone();
+    }
+    final tracks = _micStream?.getAudioTracks() ?? const <MediaStreamTrack>[];
+    if (tracks.isEmpty) {
+      micEnabled = false;
+      return false;
+    }
+    tracks.first.enabled = enabled;
+    micEnabled = enabled;
+    if (enabled) {
+      await setSpeakerphoneOn(true);
+    }
+    _log(enabled ? '麦克风已开启' : '麦克风已关闭');
+    return true;
   }
 
   int _lastBytesReceived = 0;
@@ -366,6 +461,24 @@ class PeerConnectionManager {
           }
           final incoming = asInt(values['bytesReceived']);
           if (incoming > 0) bytesReceived = incoming;
+          if (kind == 'audio') {
+            // 说话检测：优先用音频能量，缺失时用码率增量兜底（静音/DTX 时几乎为 0）。
+            final level = values['audioLevel'];
+            final audioBytes = asInt(values['bytesReceived']);
+            final now = DateTime.now();
+            var voiced = level is num && level >= 0.02;
+            if (!voiced && _lastAudioAt != null && audioBytes > _lastAudioBytes) {
+              final seconds = now.difference(_lastAudioAt!).inMilliseconds / 1000;
+              if (seconds > 0 && (audioBytes - _lastAudioBytes) / seconds > 1200) {
+                voiced = true;
+              }
+            }
+            if (audioBytes > 0) {
+              _lastAudioBytes = audioBytes;
+              _lastAudioAt = now;
+            }
+            if (voiced) _lastVoiceAt = now;
+          }
         }
         if (report.type == 'outbound-rtp') {
           final outgoing = asInt(values['bytesSent']);
@@ -378,6 +491,14 @@ class PeerConnectionManager {
           final dtls = asString(values['dtlsState']);
           if (dtls.isNotEmpty) transport = dtls;
         }
+      }
+      // 语音状态带 1.4 秒保持：避免句子间停顿导致提示频繁闪烁。
+      final nowVoice = DateTime.now();
+      final speaking = _lastVoiceAt != null &&
+          nowVoice.difference(_lastVoiceAt!) < const Duration(milliseconds: 1400);
+      if (speaking != _remoteSpeaking) {
+        _remoteSpeaking = speaking;
+        onRemoteSpeakingChanged?.call(speaking);
       }
       final deltaBytes = bytesReceived - _lastBytesReceived;
       final deltaSent = bytesSent - _lastBytesSent;
@@ -533,6 +654,17 @@ class PeerConnectionManager {
     _disposed = true;
     _statsTimer?.cancel();
     _statsTimer = null;
+    onRemoteSpeakingChanged = null;
+    for (final track in _micStream?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
+      try {
+        await track.stop();
+      } catch (_) {}
+    }
+    try {
+      await _micStream?.dispose();
+    } catch (_) {}
+    _micStream = null;
+    _micSender = null;
     final pc = _pc;
     if (pc != null) {
       // 先摘掉原生回调，避免释放过程中仍向已关闭的 StreamController 投递事件。

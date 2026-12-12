@@ -69,6 +69,7 @@ class RemoteSessionProvider extends ChangeNotifier {
   bool privacyBlackScreen = false;
   bool audioEnabled = true;
   bool microphoneEnabled = false;
+  bool remoteSpeaking = false;
   bool viewOnly = false;
   bool antiTouch = false;
   bool trackballMode = false;
@@ -123,6 +124,14 @@ class RemoteSessionProvider extends ChangeNotifier {
   bool get connected => stage.isConnected;
   bool get connecting => !connected && stage != RemoteStage.failed;
   bool get canForwardInput => connected && !viewOnly && !antiTouch;
+
+  /// “对方正在讲话”浮层使用的昵称与头像占位字符。
+  String get remoteSpeakerName => args.displayName;
+  String get remoteSpeakerInitial {
+    final name = remoteSpeakerName.trim();
+    if (name.isEmpty) return '对';
+    return name.substring(0, 1).toUpperCase();
+  }
 
   /// 媒体统计超过 6 秒未更新，用于回前台后的画面健康检查。
   bool get mediaStale =>
@@ -369,6 +378,11 @@ class RemoteSessionProvider extends ChangeNotifier {
       );
     };
     _peer = manager;
+    manager.onRemoteSpeakingChanged = (speaking) {
+      if (_disposed) return;
+      remoteSpeaking = speaking;
+      notifyListeners();
+    };
     _subs.add(manager.controlMessages.listen(_onControlMessage));
     _subs.add(manager.chatMessages.listen(_onChatMessage));
     _subs.add(manager.clipboardMessages.listen(_onClipboardMessage));
@@ -772,12 +786,23 @@ class RemoteSessionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleMicrophone() {
-    microphoneEnabled = !microphoneEnabled;
-    _signaling.sendControlRequest(
-      action: 'audio.mic',
-      payload: {'enabled': microphoneEnabled},
-    );
+  Future<void> toggleMicrophone() async {
+    final manager = _peer;
+    if (manager == null) {
+      connectionNotice = '连接建立后才能使用麦克风';
+      notifyListeners();
+      return;
+    }
+    final target = !microphoneEnabled;
+    final ok = await manager.setMicrophoneEnabled(target);
+    if (!ok) {
+      microphoneEnabled = false;
+      connectionNotice =
+          manager.micError.isEmpty ? '无法使用麦克风，请检查系统权限' : manager.micError;
+      notifyListeners();
+      return;
+    }
+    microphoneEnabled = target;
     notifyListeners();
   }
 
@@ -929,6 +954,8 @@ class RemoteSessionProvider extends ChangeNotifier {
     final peer = _peer;
     _peer = null;
     renderer = null;
+    remoteSpeaking = false;
+    microphoneEnabled = false;
     await peer?.dispose();
   }
 
