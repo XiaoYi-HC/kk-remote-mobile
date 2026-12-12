@@ -72,6 +72,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _pipSupported = false;
   bool _recordingSupported = false;
   bool _castSupported = false;
+  bool _pipAutoEnter = false;
+  bool _backgroundAudioEnabled = false;
+  int _pipAspectWidth = 0;
+  int _pipAspectHeight = 0;
   VirtualKeyLayout _layout = VirtualKeyLayout.defaultShooter();
   Offset _virtualCursor = const Offset(0.5, 0.5);
 
@@ -97,6 +101,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     RemoteSessionRegistry.instance.current = _session;
     _session.addListener(_onSessionChanged);
     _input = RemoteInputController(_session);
+    // 原生画中画状态回传：用户点小窗回到全屏或主动退出小窗时同步 UI。
+    services.native.setPipStateHandler((inPip) {
+      if (!mounted) return;
+      setState(() => _session.setPipActive(inPip));
+    });
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     _orientationLocked = settings.orientationLock != 'auto';
     _loadLayout();
@@ -161,6 +170,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   void _onSessionChanged() {
     if (!mounted) return;
     if (_session.connected) {
+      _syncBackgroundMedia();
       if (_loadingVisible) {
         Future<void>.delayed(const Duration(milliseconds: 700), () {
           if (mounted) setState(() => _loadingVisible = false);
@@ -183,6 +193,24 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       }
     }
     setState(() {});
+  }
+
+  /// 同步后台能力：手机屏幕共享时允许 Android 自动进入画中画，iOS 激活后台音频。
+  void _syncBackgroundMedia() {
+    final services = context.read<AppServices>();
+    final settings = context.read<SettingsProvider>();
+    final mobileShare = _session.mobileShareMode;
+    if (Platform.isAndroid) {
+      final enableAuto = mobileShare && settings.backgroundPip;
+      if (enableAuto != _pipAutoEnter) {
+        _pipAutoEnter = enableAuto;
+        unawaited(services.native.setPipAutoEnter(enableAuto));
+      }
+    }
+    if (Platform.isIOS && mobileShare && !_backgroundAudioEnabled) {
+      _backgroundAudioEnabled = true;
+      unawaited(_session.enableBackgroundAudio());
+    }
   }
 
   Future<void> _showVideoDiagnostics() async {
@@ -252,10 +280,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // 切后台前抬起所有按键，避免被控端 Ctrl/W 等按键卡住。
       _session.releaseAllKeys();
       _resumeWatchdog?.cancel();
+      // 后台降低媒体统计频率，减少 CPU 与耗电。
+      _session.setBackgroundMode(true);
+      _enterBackgroundPip();
       return;
     }
     if (state == AppLifecycleState.resumed && _wasBackground) {
       _wasBackground = false;
+      _session.setBackgroundMode(false);
       final settings = context.read<SettingsProvider>();
       if (!_session.connected && settings.autoReconnect && !_leaving) {
         setState(() => _loadingVisible = true);
@@ -281,6 +313,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
   }
 
+  /// 手机屏幕共享期间切到后台：自动进入系统级画中画小窗，继续实时显示对方画面。
+  /// 点小窗可回到 App 并恢复全屏共享画面。
+  void _enterBackgroundPip() {
+    if (!Platform.isAndroid || _leaving || !_session.connected) return;
+    if (!_session.mobileShareMode || !_pipSupported) return;
+    final settings = context.read<SettingsProvider>();
+    if (!settings.backgroundPip) return;
+    unawaited(_session.enterPip());
+  }
+
   Future<void> _requestLeave() async {
     if (_leaving) return;
     if (_session.connected) {
@@ -300,6 +342,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (_leaving) return;
     _leaving = true;
     _input.releaseAll();
+    if (_pipAutoEnter) {
+      _pipAutoEnter = false;
+      unawaited(context.read<AppServices>().native.setPipAutoEnter(false));
+    }
     if (_session.recording) {
       await _session.stopRecording();
     }
@@ -878,6 +924,22 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           final videoHeight = videoSize?.height ?? 0;
           final videoAspectRatio =
               (videoWidth > 0 && videoHeight > 0) ? videoWidth / videoHeight : null;
+          final mobileShare = session.mobileShareMode;
+          if (session.pipActive) {
+            // 画中画小窗只渲染远程画面，工具栏与浮层全部隐藏，避免挤占系统小窗。
+            return Scaffold(
+              backgroundColor: Colors.black,
+              body: SizedBox.expand(
+                child: session.renderer == null
+                    ? const ColoredBox(color: Colors.black)
+                    : RTCVideoView(
+                        session.renderer!,
+                        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+                        mirror: false,
+                      ),
+              ),
+            );
+          }
           return PopScope(
             canPop: false,
             onPopInvokedWithResult: (didPop, result) {
@@ -926,7 +988,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                           onLeftClick: session.leftClick,
                           onRightClick: session.rightClick,
                           onWheel: session.wheel,
-                          onThreeFingerTap: settings.threeFingerEnabled
+                          onThreeFingerTap: (!mobileShare && settings.threeFingerEnabled)
                               ? () => setState(() => _gamepadVisible = !_gamepadVisible)
                               : null,
                           child: session.renderer == null
@@ -940,7 +1002,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                  if (session.privacyBlackScreen)
+                  if (!mobileShare && session.privacyBlackScreen)
                     Positioned.fill(
                       child: ColoredBox(
                         color: Colors.black.withAlpha(140),
@@ -973,7 +1035,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
-                  if (_gamepadVisible)
+                  if (!mobileShare && _gamepadVisible)
                     Positioned.fill(
                       child: SafeArea(
                         bottom: false,
@@ -1086,14 +1148,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                       : null,
                                   onTap: _toggleMicrophone,
                                 ),
-                                _circleButton(
-                                  icon: Icons.monitor_rounded,
-                                  tooltip: '切换显示器',
-                                  onTap: _openDisplaySwitch,
-                                  badge: session.displays.length > 1
-                                      ? '${session.displays.length}'
-                                      : null,
-                                ),
+                                if (!mobileShare)
+                                  _circleButton(
+                                    icon: Icons.monitor_rounded,
+                                    tooltip: '切换显示器',
+                                    onTap: _openDisplaySwitch,
+                                    badge: session.displays.length > 1
+                                        ? '${session.displays.length}'
+                                        : null,
+                                  ),
                               ],
                             ),
                             if (session.viewOnly)
@@ -1163,7 +1226,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (_keyboardVisible)
+                          if (_keyboardVisible && !mobileShare)
                             ConstrainedBox(
                               constraints: BoxConstraints(
                                 maxHeight: _keyboardMaxHeight(context),
@@ -1199,6 +1262,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                             castingActive: session.castingActive,
                             privacyEnabled: session.privacyBlackScreen,
                             orientationLocked: _orientationLocked,
+                            audioEnabled: session.audioEnabled,
+                            onAudio: () {
+                              session.toggleAudio();
+                              _showMessage(session.audioEnabled ? '已开启对方声音' : '已关闭对方声音');
+                            },
+                            simplified: mobileShare,
                             onDisconnect: _requestLeave,
                             onKeyboard: _toggleKeyboard,
                             onGamepad: _toggleGamepad,

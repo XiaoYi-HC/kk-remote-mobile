@@ -27,10 +27,34 @@ class NativeBridge {
 
   /// 注册深链回调；native 收到 kkremote:// 链接时通过 onDeepLink 推送到 Dart。
   void setDeepLinkHandler(void Function(String link) handler) {
+    _deepLinkHandler = handler;
+    _ensureMethodHandler();
+  }
+
+  /// 注册画中画状态回调；进入/退出系统画中画小窗时由原生通知 Dart。
+  void setPipStateHandler(void Function(bool inPip) handler) {
+    _pipStateHandler = handler;
+    _ensureMethodHandler();
+  }
+
+  void Function(String link)? _deepLinkHandler;
+  void Function(bool inPip)? _pipStateHandler;
+  bool _methodHandlerInstalled = false;
+
+  void _ensureMethodHandler() {
+    if (_methodHandlerInstalled) return;
+    _methodHandlerInstalled = true;
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onDeepLink') {
-        final link = call.arguments?.toString();
-        if (link != null && link.isNotEmpty) handler(link);
+      switch (call.method) {
+        case 'onDeepLink':
+          final link = call.arguments?.toString();
+          if (link != null && link.isNotEmpty) _deepLinkHandler?.call(link);
+          break;
+        case 'onPipChanged':
+          _pipStateHandler?.call(call.arguments == true);
+          break;
+        default:
+          break;
       }
       return null;
     });
@@ -106,6 +130,48 @@ class NativeBridge {
     try {
       return await _channel.invokeMethod<bool>('exitPictureInPicture') ?? false;
     } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 告诉原生当前远程画面的宽高，画中画小窗按真实比例显示，避免画面被裁切。
+  Future<void> setPipAspect(int width, int height) async {
+    if (!Platform.isAndroid || width <= 0 || height <= 0) return;
+    try {
+      await _channel.invokeMethod<void>('setPipAspect', {
+        'width': width,
+        'height': height,
+      });
+    } on MissingPluginException {
+      // ignore
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  /// 开启后，应用切到后台时由系统自动进入画中画（Android 12+ 支持自动进入）。
+  Future<void> setPipAutoEnter(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setPipAutoEnter', {'enabled': enabled});
+    } on MissingPluginException {
+      // ignore
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  /// iOS 需要把 AVAudioSession 切到 playAndRecord + 后台音频，才能在后台继续双向通话。
+  Future<bool> configureBackgroundAudio({required bool enabled}) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'configureBackgroundAudio',
+            {'enabled': enabled},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
       return false;
     }
   }
@@ -186,9 +252,13 @@ class NativeBridge {
     }
   }
 
-  Future<bool> startRemoteForegroundService() async {
+  Future<bool> startRemoteForegroundService({bool mic = false}) async {
     try {
-      return await _channel.invokeMethod<bool>('startForegroundService') ?? false;
+      return await _channel.invokeMethod<bool>(
+            'startForegroundService',
+            {'microphone': mic},
+          ) ??
+          false;
     } on MissingPluginException {
       return false;
     }

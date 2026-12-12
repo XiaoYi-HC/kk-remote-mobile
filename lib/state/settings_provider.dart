@@ -165,6 +165,8 @@ class SettingsProvider extends ChangeNotifier {
 
   bool get backgroundKeepAlive =>
       getBool(SettingsKeys.backgroundKeepAlive, fallback: true);
+  bool get backgroundPip =>
+      getBool(SettingsKeys.backgroundPip, fallback: true);
   bool get notificationEnabled =>
       getBool(SettingsKeys.notificationEnabled, fallback: true);
   bool get incomingCallPush =>

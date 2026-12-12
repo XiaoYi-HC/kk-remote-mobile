@@ -70,6 +70,8 @@ class RemoteSessionProvider extends ChangeNotifier {
   bool audioEnabled = true;
   bool microphoneEnabled = false;
   bool remoteSpeaking = false;
+  /// 被控端平台（由 connect.result 下发），android/ios 表示手机↔手机屏幕共享。
+  String peerPlatform = '';
   bool viewOnly = false;
   bool antiTouch = false;
   bool trackballMode = false;
@@ -124,6 +126,12 @@ class RemoteSessionProvider extends ChangeNotifier {
   bool get connected => stage.isConnected;
   bool get connecting => !connected && stage != RemoteStage.failed;
   bool get canForwardInput => connected && !viewOnly && !antiTouch;
+
+  /// 手机↔手机屏幕共享：被控端是 Android/iOS 时只保留观看、语音、画质与悬浮窗。
+  bool get mobileShareMode {
+    final platform = peerPlatform.toLowerCase();
+    return platform == 'android' || platform == 'ios';
+  }
 
   /// “对方正在讲话”浮层使用的昵称与头像占位字符。
   String get remoteSpeakerName => args.displayName;
@@ -316,6 +324,8 @@ class RemoteSessionProvider extends ChangeNotifier {
 
   Future<void> _handleConnectResult(SignalingMessage event) async {
     sessionId = event.sessionId.isNotEmpty ? event.sessionId : sessionId;
+    final hostPlatform = asString(event.data['hostPlatform']);
+    if (hostPlatform.isNotEmpty) peerPlatform = hostPlatform;
     final nextStage = RemoteStage.parse(asString(event.data['stage']));
     final accepted = asBool(event.data['accepted']);
     // 服务端在“等待对方确认”阶段会下发 accepted=false + stage=waiting_confirm，
@@ -394,6 +404,7 @@ class RemoteSessionProvider extends ChangeNotifier {
     try {
       await manager.initialize();
       renderer = manager.renderer;
+      renderer?.addListener(_onVideoSizeChanged);
       await manager.setSpeakerphoneOn(true);
       await manager.setRemoteAudioEnabled(audioEnabled);
     } catch (error) {
@@ -803,6 +814,10 @@ class RemoteSessionProvider extends ChangeNotifier {
       return;
     }
     microphoneEnabled = target;
+    if (Platform.isAndroid && settings.backgroundKeepAlive) {
+      // 后台采集麦克风要求前台服务声明 microphone 类型，开启后立即刷新服务类型。
+      await services.native.startRemoteForegroundService(mic: target);
+    }
     notifyListeners();
   }
 
@@ -881,6 +896,33 @@ class RemoteSessionProvider extends ChangeNotifier {
     return ok;
   }
 
+  /// 原生画中画状态回传：用户点小窗回到全屏或从小窗退出时同步 UI。
+  void setPipActive(bool value) {
+    if (pipActive == value) return;
+    pipActive = value;
+    notifyListeners();
+  }
+
+  /// 画面分辨率变化时同步给原生，画中画小窗按真实比例显示，避免裁切。
+  void _onVideoSizeChanged() {
+    final size = renderer?.value;
+    final width = size?.width.toInt() ?? 0;
+    final height = size?.height.toInt() ?? 0;
+    if (width <= 0 || height <= 0) return;
+    unawaited(services.native.setPipAspect(width, height));
+  }
+
+  /// 切前后台时降低媒体统计轮询频率，减少后台 CPU 与耗电。
+  void setBackgroundMode(bool value) {
+    _peer?.setBackgroundMode(value);
+  }
+
+  /// 会话期间保持后台音频通路（iOS 需激活 AVAudioSession 的 playAndRecord + 后台音频）。
+  Future<void> enableBackgroundAudio() async {
+    if (!Platform.isIOS) return;
+    await services.native.configureBackgroundAudio(enabled: true);
+  }
+
   Future<bool> startCasting() async {
     final ok = await services.native.startCast(
       fps: settings.fpsLimit,
@@ -946,6 +988,9 @@ class RemoteSessionProvider extends ChangeNotifier {
     }
     if (Platform.isAndroid) {
       await services.native.stopRemoteForegroundService();
+    } else if (Platform.isIOS) {
+      // 会话结束后释放后台音频，避免继续占用音频会话导致其它 App 声音异常。
+      await services.native.configureBackgroundAudio(enabled: false);
     }
     notifyListeners();
   }
@@ -953,9 +998,11 @@ class RemoteSessionProvider extends ChangeNotifier {
   Future<void> _disposePeer() async {
     final peer = _peer;
     _peer = null;
+    renderer?.removeListener(_onVideoSizeChanged);
     renderer = null;
     remoteSpeaking = false;
     microphoneEnabled = false;
+    pipActive = false;
     await peer?.dispose();
   }
 

@@ -82,7 +82,7 @@ class _HostIncomingGateState extends State<HostIncomingGate> with WidgetsBinding
       context: dialogContext,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: const Text('桌面端请求观看'),
+        title: Text(call.fromMobile ? '手机请求观看' : '桌面端请求观看'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

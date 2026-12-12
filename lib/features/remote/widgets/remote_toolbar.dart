@@ -33,6 +33,9 @@ class RemoteToolbar extends StatefulWidget {
     required this.onPrivacy,
     required this.onOrientationLock,
     required this.onClipboard,
+    this.audioEnabled = true,
+    this.onAudio,
+    this.simplified = false,
     this.showRecording = true,
     this.showPip = true,
     this.showCast = true,
@@ -48,9 +51,14 @@ class RemoteToolbar extends StatefulWidget {
   final bool castingActive;
   final bool privacyEnabled;
   final bool orientationLocked;
+  final bool audioEnabled;
   final bool showRecording;
   final bool showPip;
   final bool showCast;
+
+  /// 手机↔手机屏幕共享：只保留观看、双向语音、画质与悬浮窗。
+  final bool simplified;
+  final VoidCallback? onAudio;
 
   final VoidCallback onDisconnect;
   final VoidCallback onKeyboard;
@@ -78,9 +86,20 @@ class RemoteToolbar extends StatefulWidget {
 class _RemoteToolbarState extends State<RemoteToolbar> {
   bool _collapsed = false;
 
+  /// 手机↔手机屏幕共享时保留的工具栏项。
+  static const _mobileShareLabels = {
+    '断开',
+    '麦克风',
+    '麦克风开',
+    '声音开',
+    '声音关',
+    '画质',
+    '悬浮小窗',
+  };
+
   @override
   Widget build(BuildContext context) {
-    final items = <_ToolItem>[
+    final all = <_ToolItem>[
       _ToolItem(
         label: '断开',
         icon: Icons.power_settings_new_rounded,
@@ -187,7 +206,18 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         icon: Icons.content_paste_rounded,
         onTap: widget.onClipboard,
       ),
+      if (widget.onAudio != null)
+        _ToolItem(
+          label: widget.audioEnabled ? '声音开' : '声音关',
+          icon: widget.audioEnabled ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+          active: widget.audioEnabled,
+          color: widget.audioEnabled ? AppColors.primary : null,
+          onTap: widget.onAudio!,
+        ),
     ];
+    final items = widget.simplified
+        ? all.where((item) => _mobileShareLabels.contains(item.label)).toList()
+        : all;
 
     return Container(
       color: const Color(0xD91A1D23),

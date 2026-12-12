@@ -296,8 +296,20 @@ class PeerConnectionManager {
 
   void _startStatsPolling() {
     _statsTimer?.cancel();
-    // 700ms 轮询兼顾指标刷新与“对方正在讲话”的提示延迟。
-    _statsTimer = Timer.periodic(const Duration(milliseconds: 700), (_) => pollStats());
+    // 前台 700ms 保证“对方正在讲话”提示及时；后台降到 2.5s 以降低 CPU 与耗电，音视频链路本身不受影响。
+    final interval = _backgroundMode
+        ? const Duration(milliseconds: 2500)
+        : const Duration(milliseconds: 700);
+    _statsTimer = Timer.periodic(interval, (_) => pollStats());
+  }
+
+  bool _backgroundMode = false;
+
+  /// 应用前后台切换时调用，动态调整统计轮询频率（性能/耗电优化）。
+  void setBackgroundMode(bool value) {
+    if (_backgroundMode == value) return;
+    _backgroundMode = value;
+    _startStatsPolling();
   }
 
   bool micEnabled = false;

@@ -4,7 +4,7 @@ class AppConstants {
 
   static const String productName = 'KK远程';
   static const String applicationId = 'com.kk.remote';
-  static const String appVersion = '1.2.8';
+  static const String appVersion = '1.2.9';
   static const String officialSite = 'https://kkyc.521.cl';
   static const String defaultApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
@@ -118,6 +118,7 @@ class SettingsKeys {
   static const restoreThreshold = 'restore_threshold';
 
   static const backgroundKeepAlive = 'background_keep_alive';
+  static const backgroundPip = 'background_pip';
   static const notificationEnabled = 'notification_enabled';
   static const incomingCallPush = 'incoming_call_push';
 

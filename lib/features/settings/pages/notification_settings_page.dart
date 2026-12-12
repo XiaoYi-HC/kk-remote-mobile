@@ -104,6 +104,13 @@ class NotificationSettingsPage extends StatelessWidget {
                 onChanged: (value) => settings.setBool(SettingsKeys.backgroundKeepAlive, value),
               ),
               if (Platform.isAndroid)
+                SettingsSwitchTile(
+                  title: '后台画中画',
+                  subtitle: '手机屏幕共享时切到后台，用小窗继续显示对方画面，点击小窗回到全屏',
+                  value: settings.backgroundPip,
+                  onChanged: (value) => settings.setBool(SettingsKeys.backgroundPip, value),
+                ),
+              if (Platform.isAndroid)
                 SettingsTile(
                   title: '电池优化白名单',
                   subtitle: '将 KK远程 加入系统电池优化白名单，减少后台被清理',
@@ -142,7 +149,10 @@ class NotificationSettingsPage extends StatelessWidget {
                 border: Border.all(color: const Color(0x40F59E0B)),
               ),
               child: const Text(
-                'iOS 后台无法持续采集画面，切到后台后会暂停远程画面，返回前台时自动重连。Android 建议开启前台服务与通知权限以保持会话稳定。',
+                'Android：开启后台保活后会常驻前台服务并持有 CPU/WiFi 锁，息屏或切后台仍能持续采集屏幕与麦克风；'
+                '手机屏幕共享期间切到后台会自动进入画中画小窗，点击小窗即可回到全屏。\n'
+                'iOS：使用系统音频后台模式保持双向语音，系统不允许第三方 App 在后台悬浮显示实时视频，'
+                '切回前台会自动恢复画面。',
                 style: TextStyle(fontSize: 11, color: AppColors.textSecondary, height: 1.6),
               ),
             ),

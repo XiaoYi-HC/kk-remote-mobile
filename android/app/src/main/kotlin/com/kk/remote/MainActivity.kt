@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -23,6 +24,11 @@ class MainActivity : FlutterFragmentActivity() {
     private val channelName = "com.kk.remote/platform"
     private var methodChannel: MethodChannel? = null
 
+    // 画中画小窗按远程画面真实比例显示，并支持切后台自动进入。
+    private var pipAspectWidth = 9
+    private var pipAspectHeight = 16
+    private var pipAutoEnter = false
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
@@ -36,6 +42,7 @@ class MainActivity : FlutterFragmentActivity() {
                             "pip" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                             "gamepad" -> true
                             "foreground" -> true
+                            "backgroundAudio" -> true
                             else -> false
                         }
                         result.success(supported)
@@ -43,10 +50,7 @@ class MainActivity : FlutterFragmentActivity() {
                     "enterPictureInPicture" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             try {
-                                val params = PictureInPictureParams.Builder()
-                                    .setAspectRatio(Rational(9, 16))
-                                    .build()
-                                result.success(enterPictureInPictureMode(params))
+                                result.success(enterPictureInPictureMode(buildPipParams()))
                             } catch (error: Exception) {
                                 result.success(false)
                             }
@@ -54,6 +58,22 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(false)
                         }
                     }
+                    "setPipAspect" -> {
+                        val width = call.argument<Int>("width") ?: 0
+                        val height = call.argument<Int>("height") ?: 0
+                        if (width > 0 && height > 0) {
+                            pipAspectWidth = width
+                            pipAspectHeight = height
+                            applyPipParams()
+                        }
+                        result.success(true)
+                    }
+                    "setPipAutoEnter" -> {
+                        pipAutoEnter = call.argument<Boolean>("enabled") ?: false
+                        applyPipParams()
+                        result.success(true)
+                    }
+                    "configureBackgroundAudio" -> result.success(true)
                     "exitPictureInPicture" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
                             finishAndRemoveTask()
@@ -97,6 +117,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "startForegroundService" -> {
                         val intent = Intent(this, RemoteForegroundService::class.java)
+                        intent.putExtra("microphone", call.argument<Boolean>("microphone") ?: false)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             startForegroundService(intent)
                         } else {
@@ -152,6 +173,56 @@ class MainActivity : FlutterFragmentActivity() {
         intent.dataString?.let { link ->
             methodChannel?.invokeMethod("onDeepLink", link)
         }
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val ratio = if (pipAspectWidth > 0 && pipAspectHeight > 0) {
+            Rational(pipAspectWidth, pipAspectHeight)
+        } else {
+            Rational(9, 16)
+        }
+        val builder = PictureInPictureParams.Builder().setAspectRatio(ratio)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Android 12+ 支持系统在用户回到桌面时自动进入画中画，比手动调用更稳定。
+            builder.setAutoEnterEnabled(pipAutoEnter)
+            builder.setSeamlessResizeEnabled(false)
+        }
+        return builder.build()
+    }
+
+    /** 参数变化时刷新，确保下次进入小窗使用最新比例与自动进入策略。 */
+    private fun applyPipParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (error: Exception) {
+            Log.w("MainActivity", "applyPipParams failed", error)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 8~11 没有 setAutoEnterEnabled，用返回桌面回调手动进入画中画。
+        if (pipAutoEnter &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            !isInPictureInPictureMode
+        ) {
+            try {
+                enterPictureInPictureMode(buildPipParams())
+            } catch (error: Exception) {
+                Log.w("MainActivity", "enterPictureInPictureMode failed", error)
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // 通知 Flutter：小窗/全屏切换，用于隐藏工具栏或恢复全屏共享画面。
+        methodChannel?.invokeMethod("onPipChanged", isInPictureInPictureMode)
     }
 
     private fun saveImageToGallery(path: String?, result: MethodChannel.Result) {

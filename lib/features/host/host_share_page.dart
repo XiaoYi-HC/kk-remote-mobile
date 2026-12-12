@@ -123,15 +123,15 @@ class _HostSharePageState extends State<HostSharePage> {
         return (
           Icons.verified_rounded,
           _controller.sharing ? '共享已就绪' : '等待开始共享',
-          _controller.sharing ? '桌面端输入识别码和验证码即可连接' : '点击下方按钮开始共享屏幕',
+          _controller.sharing ? '对方输入识别码和验证码即可连接' : '点击下方按钮开始共享屏幕',
           _controller.sharing ? AppColors.success : AppColors.primary,
         );
       case HostShareStatus.incoming:
-        return (Icons.phone_in_talk_rounded, '有桌面端请求连接', '请确认是否允许对方观看', AppColors.warning);
+        return (Icons.phone_in_talk_rounded, '有设备请求连接', '请确认是否允许对方观看', AppColors.warning);
       case HostShareStatus.connecting:
-        return (Icons.wifi_tethering_rounded, '正在建立画面通道', '正在与桌面端协商连接', AppColors.primary);
+        return (Icons.wifi_tethering_rounded, '正在建立画面通道', '正在与对方协商连接', AppColors.primary);
       case HostShareStatus.sharing:
-        return (Icons.screen_share_rounded, '正在共享屏幕', '桌面端正在观看本机画面', AppColors.success);
+        return (Icons.screen_share_rounded, '正在共享屏幕', '对方正在观看本机画面', AppColors.success);
       case HostShareStatus.error:
         return (
           Icons.error_outline_rounded,
@@ -218,7 +218,7 @@ class _HostSharePageState extends State<HostSharePage> {
           ),
           const SizedBox(height: 4),
           const Text(
-            '桌面端连接时选择「输入识别码」，填写以上两项即可。',
+            '对方连接时选择「输入识别码」，填写以上两项即可。',
             style: TextStyle(fontSize: 11.5, color: AppColors.textTertiary, height: 1.5),
           ),
         ],
@@ -247,7 +247,7 @@ class _HostSharePageState extends State<HostSharePage> {
                   children: [
                     Text('麦克风对讲', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
                     Text(
-                      '开启后桌面端可以听到本机声音',
+                      '开启后对方可以听到本机声音',
                       style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
                     ),
                   ],
@@ -304,9 +304,10 @@ class _HostSharePageState extends State<HostSharePage> {
           SizedBox(height: 6),
           Text(
             '1. 在本页点击「开始共享屏幕」并授权。\n'
-            '2. 桌面端在连接页面输入识别码和验证码。\n'
-            '3. 本页弹窗确认后，桌面端即可观看画面。\n'
-            '4. 桌面端点击「对讲」后双方可以通话。',
+            '2. 对方在连接页面输入识别码和验证码。\n'
+            '3. 本页弹窗确认后，对方即可观看画面。\n'
+            '4. 任一方开启麦克风后双方可以通话。\n'
+            '5. 切到后台后画面与语音仍会继续（需保持应用运行）。',
             style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary, height: 1.7),
           ),
         ],

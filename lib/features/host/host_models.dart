@@ -97,6 +97,12 @@ class HostIncomingCall {
     }
   }
 
+  /// 主控端是否也是手机（手机↔手机屏幕共享）。
+  bool get fromMobile {
+    final platform = controllerPlatform.toLowerCase();
+    return platform == 'android' || platform == 'ios';
+  }
+
   factory HostIncomingCall.fromJson(Map<String, dynamic> json) {
     return HostIncomingCall(
       sessionId: asString(json['sessionId']),

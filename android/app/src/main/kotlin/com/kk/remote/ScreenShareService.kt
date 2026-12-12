@@ -4,20 +4,33 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 
 /**
  * 屏幕共享前台服务：Android 14+ 要求 MediaProjection 采集前必须存在
  * mediaProjection 类型的前台服务，否则系统会拒绝创建虚拟屏幕。
+ *
+ * 同时持有 CPU 与 WiFi 锁，保证锁屏/切后台后屏幕采集与语音对讲不中断。
  */
 class ScreenShareService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        acquireLocks()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
@@ -27,10 +40,19 @@ class ScreenShareService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = builder
             .setContentTitle("KK远程正在共享屏幕")
-            .setContentText("桌面端正在观看本机画面")
+            .setContentText("对方正在观看本机画面，点击返回应用")
             .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentIntent(pendingIntent)
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -53,13 +75,59 @@ class ScreenShareService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
+        releaseLocks()
         @Suppress("DEPRECATION")
         stopForeground(true)
         super.onDestroy()
+    }
+
+    private fun acquireLocks() {
+        if (wakeLock == null) {
+            val power = getSystemService(POWER_SERVICE) as? PowerManager
+            wakeLock = power?.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "KKRemote:screenShare"
+            )?.apply {
+                setReferenceCounted(false)
+                try {
+                    acquire()
+                } catch (error: Exception) {
+                    Log.w(TAG, "acquire wakeLock failed", error)
+                }
+            }
+        }
+        if (wifiLock == null) {
+            val wifi = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+            if (wifi != null) {
+                @Suppress("DEPRECATION")
+                val mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wifi.createWifiLock(mode, "KKRemote:screenShare").apply {
+                    setReferenceCounted(false)
+                    try {
+                        acquire()
+                    } catch (error: Exception) {
+                        Log.w(TAG, "acquire wifiLock failed", error)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {
+        }
+        wifiLock = null
     }
 
     private fun createChannel() {
