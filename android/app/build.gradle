@@ -18,6 +18,17 @@ android {
         jvmTarget = "17"
     }
 
+    signingConfigs {
+        release {
+            // 固定发布签名：放在仓库内以保证每次 CI 构建签名一致，可覆盖安装升级
+            storeFile file("kk-release.p12")
+            storeType "PKCS12"
+            storePassword "kkremote2026"
+            keyAlias "kkremote"
+            keyPassword "kkremote2026"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.kk.remote"
         minSdk = 24
@@ -29,8 +40,7 @@ android {
 
     buildTypes {
         release {
-            // 正式发布时应替换为正式签名配置。
-            signingConfig = signingConfigs.debug
+            signingConfig = signingConfigs.release
             minifyEnabled = false
             shrinkResources = false
         }
