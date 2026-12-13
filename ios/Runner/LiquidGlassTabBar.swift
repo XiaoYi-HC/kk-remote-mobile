@@ -38,6 +38,14 @@ final class LiquidTabBarModel: ObservableObject {
 
 // MARK: - 官方 Liquid Glass 标签栏（iOS 26+）
 
+/// 自定义底部工具栏的官方 Liquid Glass 实现。
+///
+/// - 使用 `GlassEffectContainer` 包裹整条工具栏与选中态玻璃胶囊，
+///   相邻玻璃在同一容器内由系统自动做融合与形变，不会出现生硬的分层。
+/// - 选中态玻璃通过 `glassEffectID` 绑定当前标签，切换标签时由系统在
+///   两个位置之间做形态过渡（morph），不需要手写形变动画。
+/// - `.regular.interactive()` 提供实时拾取下方颜色、折射、反光以及触摸时的动态形变；
+///   这里不使用任何自定义高斯模糊来替代系统材质。
 @available(iOS 26.0, *)
 struct LiquidGlassTabBar: View {
     @ObservedObject var model: LiquidTabBarModel
@@ -45,10 +53,14 @@ struct LiquidGlassTabBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var selectionTint: Color {
+        Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.32)
+    }
+
     var body: some View {
-        GlassEffectContainer(spacing: 0) {
-            // 统一框架：一整块玻璃胶囊，选中项是内部滑动的胶囊高亮。
-            HStack(spacing: 4) {
+        GlassEffectContainer(spacing: 6) {
+            // 一整块玻璃胶囊作为底，选中项是容器内另一块玻璃，两块玻璃由系统自动融合。
+            HStack(spacing: 2) {
                 ForEach(model.items) { item in
                     tabButton(item)
                 }
@@ -82,11 +94,13 @@ struct LiquidGlassTabBar: View {
             .padding(.vertical, 9)
             .background {
                 if selected {
-                    Capsule()
-                        .fill(
-                            Color.accentColor.opacity(colorScheme == .dark ? 0.28 : 0.14)
+                    // 同一 ID 在容器内移动，系统会自动完成玻璃的融合与形变过渡。
+                    Color.clear
+                        .glassEffect(
+                            .regular.tint(selectionTint).interactive(),
+                            in: Capsule()
                         )
-                        .matchedGeometryEffect(id: "selection", in: selectionNamespace)
+                        .glassEffectID(item.id, in: selectionNamespace)
                 }
             }
             .contentShape(Capsule())

@@ -1,7 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
@@ -55,22 +58,36 @@ class _TicketDetailPageState extends State<TicketDetailPage> {
         .any(name.endsWith);
   }
 
+  bool _isTextAttachment(TicketAttachment attachment) {
+    if (attachment.mime.toLowerCase().startsWith('text/')) return true;
+    final name = attachment.fileName.toLowerCase();
+    return const ['.txt', '.log', '.json', '.csv', '.md'].any(name.endsWith);
+  }
+
+  /// 把服务端返回的地址转成可访问 URL。
+  ///
+  /// 历史工单附件存的是磁盘路径（如 ./data/uploads/attachments/x.png），
+  /// 直接拼域名会 404，这里统一截取 /uploads/ 之后的静态路径。
   String _attachmentUrl(TicketAttachment attachment) {
-    final path = attachment.filePath.trim();
-    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    final candidate = attachment.url.trim().isNotEmpty
+        ? attachment.url.trim()
+        : attachment.filePath.trim();
+    if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
+      return candidate;
+    }
+    var path = candidate;
+    final uploadsIndex = path.indexOf('/uploads/');
+    if (uploadsIndex > 0) {
+      path = path.substring(uploadsIndex);
+    }
     return context.read<AppServices>().api.resolveUri(path).toString();
   }
 
-  Future<void> _copyAttachmentLink(String url) async {
-    await Clipboard.setData(ClipboardData(text: url));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('附件链接已复制')),
-    );
-  }
-
   Future<void> _openAttachment(TicketAttachment attachment) async {
-    if (attachment.filePath.trim().isEmpty) {
+    final raw = attachment.url.trim().isNotEmpty
+        ? attachment.url.trim()
+        : attachment.filePath.trim();
+    if (raw.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('附件地址缺失，无法查看')),
       );
@@ -84,10 +101,17 @@ class _TicketDetailPageState extends State<TicketDetailPage> {
         builder: (dialogContext) => _AttachmentImageViewer(
           fileName: attachment.fileName,
           url: url,
-          onCopy: () {
-            Navigator.of(dialogContext).pop();
-            _copyAttachmentLink(url);
-          },
+          onClose: () => Navigator.of(dialogContext).pop(),
+        ),
+      );
+      return;
+    }
+    if (_isTextAttachment(attachment)) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => _AttachmentTextDialog(
+          fileName: attachment.fileName,
+          url: url,
           onClose: () => Navigator.of(dialogContext).pop(),
         ),
       );
@@ -101,12 +125,15 @@ class _TicketDetailPageState extends State<TicketDetailPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectableText(url),
-            const SizedBox(height: 10),
             Text(
               '大小 ${Formatters.bytes(attachment.size)}'
               '${attachment.mime.isEmpty ? '' : ' · ${attachment.mime}'}',
-              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              '该格式需要调用系统预览，点击「打开文件」即可查看。',
+              style: TextStyle(fontSize: 11.5, color: AppColors.textTertiary, height: 1.5),
             ),
           ],
         ),
@@ -116,15 +143,26 @@ class _TicketDetailPageState extends State<TicketDetailPage> {
             child: const Text('关闭'),
           ),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.of(dialogContext).pop();
-              _copyAttachmentLink(url);
+              await _openExternally(url);
             },
-            child: const Text('复制链接'),
+            child: const Text('打开文件'),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _openExternally(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法打开该附件，请稍后重试')),
+      );
+    }
   }
 
   @override
@@ -336,13 +374,11 @@ class _AttachmentImageViewer extends StatelessWidget {
   const _AttachmentImageViewer({
     required this.fileName,
     required this.url,
-    required this.onCopy,
     required this.onClose,
   });
 
   final String fileName;
   final String url;
-  final VoidCallback onCopy;
   final VoidCallback onClose;
 
   @override
@@ -411,7 +447,7 @@ class _AttachmentImageViewer extends StatelessWidget {
                           ),
                           SizedBox(height: 10),
                           Text(
-                            '图片加载失败，可复制链接后用浏览器查看',
+                            '图片加载失败，请稍后重试',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Colors.white70, fontSize: 12),
                           ),
@@ -422,33 +458,81 @@ class _AttachmentImageViewer extends StatelessWidget {
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      url,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white54, fontSize: 10),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton.icon(
-                    onPressed: onCopy,
-                    icon: const Icon(Icons.link_rounded, size: 16, color: Colors.white),
-                    label: const Text(
-                      '复制链接',
-                      style: TextStyle(color: Colors.white),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 文本类附件（txt/log/json/csv/md）在应用内直接读取并预览。
+class _AttachmentTextDialog extends StatefulWidget {
+  const _AttachmentTextDialog({
+    required this.fileName,
+    required this.url,
+    required this.onClose,
+  });
+
+  final String fileName;
+  final String url;
+  final VoidCallback onClose;
+
+  @override
+  State<_AttachmentTextDialog> createState() => _AttachmentTextDialogState();
+}
+
+class _AttachmentTextDialogState extends State<_AttachmentTextDialog> {
+  late final Future<String> _future = _load();
+
+  Future<String> _load() async {
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(Uri.parse(widget.url));
+      final response = await request.close();
+      if (response.statusCode >= 400) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+      return await response.transform(const Utf8Decoder(allowMalformed: true)).join();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+        widget.fileName.isEmpty ? '附件预览' : widget.fileName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      content: SizedBox(
+        width: 480,
+        height: 360,
+        child: FutureBuilder<String>(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+            }
+            if (snapshot.hasError) {
+              return const Center(
+                child: Text('文件加载失败，请稍后重试',
+                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              );
+            }
+            return SingleChildScrollView(
+              child: SelectableText(
+                snapshot.data ?? '',
+                style: const TextStyle(fontSize: 12, height: 1.5),
+              ),
+            );
+          },
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: widget.onClose, child: const Text('关闭')),
+      ],
     );
   }
 }

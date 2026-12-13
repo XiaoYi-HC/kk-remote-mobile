@@ -220,7 +220,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         : all;
 
     return Container(
-      color: const Color(0xD91A1D23),
+      // 手机屏幕共享时工具栏不铺底色，避免遮挡共享画面；按钮自身保留半透明底保证可读性。
+      color: widget.simplified ? Colors.transparent : const Color(0xD91A1D23),
       child: SafeArea(
         top: false,
         child: Column(
@@ -241,7 +242,13 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                     const SizedBox(width: 4),
                     Text(
                       _collapsed ? '展开工具栏' : '收起工具栏',
-                      style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: Colors.white54,
+                        shadows: widget.simplified
+                            ? const [Shadow(color: Colors.black87, blurRadius: 6)]
+                            : null,
+                      ),
                     ),
                     if (widget.recording) ...[
                       const SizedBox(width: 12),
@@ -269,7 +276,11 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   itemCount: items.length,
-                  itemBuilder: (context, index) => _ToolButton(item: items[index]),
+                  itemBuilder: (context, index) => _ToolButton(
+                    item: items[index],
+                    transparent: widget.simplified,
+                  ),
+
                 ),
               ),
               secondChild: const SizedBox(width: double.infinity, height: 0),
@@ -298,13 +309,17 @@ class _ToolItem {
 }
 
 class _ToolButton extends StatelessWidget {
-  const _ToolButton({required this.item});
+  const _ToolButton({required this.item, this.transparent = false});
 
   final _ToolItem item;
 
+  /// 工具栏透明时，为图标与文字补一层浅色投影与圆形底，避免在画面中看不清。
+  final bool transparent;
+
   @override
   Widget build(BuildContext context) {
-    final color = item.color ?? (item.active ? AppColors.primary : Colors.white70);
+    final color = item.color ??
+        (item.active ? AppColors.primary : (transparent ? Colors.white : Colors.white70));
     return Semantics(
       button: true,
       label: item.label,
@@ -322,7 +337,9 @@ class _ToolButton extends StatelessWidget {
                 height: 30,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: item.active ? AppColors.primary.withAlpha(40) : Colors.transparent,
+                  color: item.active
+                      ? AppColors.primary.withAlpha(40)
+                      : (transparent ? Colors.black.withAlpha(96) : Colors.transparent),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(item.icon, size: 19, color: color),
@@ -332,7 +349,13 @@ class _ToolButton extends StatelessWidget {
                 item.label,
                 maxLines: 1,
                 overflow: TextOverflow.clip,
-                style: TextStyle(fontSize: 9, color: color),
+                style: TextStyle(
+                  fontSize: 9,
+                  color: color,
+                  shadows: transparent
+                      ? const [Shadow(color: Colors.black87, blurRadius: 6)]
+                      : null,
+                ),
               ),
             ],
           ),

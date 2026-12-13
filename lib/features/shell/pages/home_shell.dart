@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -14,7 +12,10 @@ import '../../settings/pages/settings_page.dart';
 import '../../support/state/support_notify_service.dart';
 import '../widgets/native_liquid_tab_bar.dart';
 
-/// 登录后的主框架：底部悬浮 Liquid Glass 标签栏 + 三个页面。
+/// 登录后的主框架：底部标签栏 + 三个页面。
+///
+/// iOS 26+ 使用系统原生 Liquid Glass（SwiftUI glassEffect），
+/// Android 及其它平台保持普通不透明标签栏，不做任何玻璃/模糊效果。
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -24,10 +25,6 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
-  bool _collapsed = false;
-
-  /// 滚动时高光轻微偏移，模拟玻璃对运动/环境光的响应。
-  double _specularShift = 0;
 
   static const _items = [
     _TabItem(icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: '首页'),
@@ -49,23 +46,8 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
-  bool _onScroll(ScrollNotification notification) {
-    if (notification is ScrollUpdateNotification) {
-      final delta = notification.scrollDelta ?? 0;
-      // 标签栏保持常驻，不再随滚动收起；仅保留轻微的高光位移。
-      final next = (_specularShift + delta / 40).clamp(-0.18, 0.18);
-      if ((next - _specularShift).abs() > 0.008) {
-        setState(() => _specularShift = next);
-      }
-    }
-    return false;
-  }
-
   void _selectTab(int value) {
-    setState(() {
-      _collapsed = false;
-      _index = value;
-    });
+    setState(() => _index = value);
   }
 
   @override
@@ -84,7 +66,7 @@ class _HomeShellState extends State<HomeShell> {
     }
     final media = MediaQuery.of(context);
     final barInset = 86 + media.padding.bottom;
-    // iOS 使用原生 SwiftUI Liquid Glass 标签栏，其它平台使用 Flutter 实现。
+    // iOS 使用原生 SwiftUI Liquid Glass 标签栏；其它平台使用普通标签栏。
     final nativeBar = defaultTargetPlatform == TargetPlatform.iOS;
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -92,16 +74,13 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           Positioned.fill(
             bottom: barInset,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _onScroll,
-              child: IndexedStack(
-                index: _index,
-                children: const [
-                  HomePage(),
-                  RemoteAssistPage(),
-                  SettingsPage(embedded: true),
-                ],
-              ),
+            child: IndexedStack(
+              index: _index,
+              children: const [
+                HomePage(),
+                RemoteAssistPage(),
+                SettingsPage(embedded: true),
+              ],
             ),
           ),
           Positioned(
@@ -123,25 +102,24 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   child: nativeBar
                       ? NativeLiquidGlassTabBar(
-                              key: const ValueKey('native-bar'),
-                              index: _index,
-                              items: const [
-                                NativeLiquidTabItem(symbol: 'house.fill', label: '首页'),
-                                NativeLiquidTabItem(
-                                  symbol: 'desktopcomputer',
-                                  label: '远程协助',
-                                ),
-                                NativeLiquidTabItem(symbol: 'person.fill', label: '我的'),
-                              ],
-                              onChanged: _selectTab,
-                            )
-                          : _LiquidGlassTabBar(
-                              key: const ValueKey('bar'),
-                              items: _items,
-                              index: _index,
-                              specularShift: _specularShift,
-                              onChanged: _selectTab,
+                          key: const ValueKey('native-bar'),
+                          index: _index,
+                          items: const [
+                            NativeLiquidTabItem(symbol: 'house.fill', label: '首页'),
+                            NativeLiquidTabItem(
+                              symbol: 'desktopcomputer',
+                              label: '远程协助',
                             ),
+                            NativeLiquidTabItem(symbol: 'person.fill', label: '我的'),
+                          ],
+                          onChanged: _selectTab,
+                        )
+                      : _PlainTabBar(
+                          key: const ValueKey('plain-bar'),
+                          items: _items,
+                          index: _index,
+                          onChanged: _selectTab,
+                        ),
                 ),
               ),
             ),
@@ -160,209 +138,43 @@ class _TabItem {
   final String label;
 }
 
-/// Liquid Glass 材质：折射（轻微放大 + 模糊）+ 高光边 + 内阴影。
-class _GlassSurface extends StatelessWidget {
-  const _GlassSurface({
-    required this.borderRadius,
-    required this.child,
-    this.height,
-    this.specularShift = 0,
-    this.prominent = false,
-  });
-
-  final double borderRadius;
-  final Widget child;
-  final double? height;
-  final double specularShift;
-  final bool prominent;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 0.0;
-        final h = height ?? (constraints.maxHeight.isFinite ? constraints.maxHeight : 0.0);
-        // 背景先做 1.03 倍轻微放大（折射/透镜感），再进行高斯模糊。
-        final lens = ImageFilter.matrix(
-          (Matrix4.identity()
-                ..translate(-width * 0.015, -h * 0.015)
-                ..scale(1.03))
-              .storage,
-        );
-        final filter = ImageFilter.compose(
-          outer: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          inner: lens,
-        );
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(borderRadius),
-          child: BackdropFilter(
-            filter: filter,
-            child: Container(
-              height: height,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(borderRadius),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: prominent
-                      ? [Colors.white.withAlpha(242), Colors.white.withAlpha(206)]
-                      : [Colors.white.withAlpha(190), Colors.white.withAlpha(120)],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0x221F2329),
-                    blurRadius: prominent ? 18 : 30,
-                    offset: Offset(0, prominent ? 4 : 12),
-                  ),
-                ],
-              ),
-              child: Stack(
-                children: [
-                  // 玻璃内部的柔和折射光斑，随滚动轻微平移。
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: RadialGradient(
-                            center: Alignment(-0.75 + specularShift, -1.05),
-                            radius: 1.25,
-                            colors: [
-                              Colors.white.withAlpha(150),
-                              Colors.white.withAlpha(0),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // 边缘高光 + 内阴影，模拟 iOS 26 玻璃的立体折射。
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        painter: _GlassRimPainter(
-                          radius: borderRadius,
-                          prominent: prominent,
-                        ),
-                      ),
-                    ),
-                  ),
-                  child,
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _GlassRimPainter extends CustomPainter {
-  const _GlassRimPainter({required this.radius, required this.prominent});
-
-  final double radius;
-  final bool prominent;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
-
-    // 渐变描边：左上强高光 → 右下淡边。
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        stops: const [0, 0.32, 0.72, 1],
-        colors: [
-          Colors.white.withAlpha(prominent ? 255 : 235),
-          Colors.white.withAlpha(prominent ? 190 : 120),
-          Colors.white.withAlpha(60),
-          Colors.white.withAlpha(prominent ? 220 : 160),
-        ],
-      ).createShader(rect);
-    canvas.drawRRect(rrect.deflate(0.7), stroke);
-
-    // 内侧暗边，增加厚度感。
-    final inner = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = const Color(0x12000000);
-    canvas.drawRRect(rrect.deflate(2.2), inner);
-  }
-
-  @override
-  bool shouldRepaint(covariant _GlassRimPainter oldDelegate) =>
-      oldDelegate.radius != radius || oldDelegate.prominent != prominent;
-}
-
-/// 展开态的悬浮标签栏。
-class _LiquidGlassTabBar extends StatelessWidget {
-  const _LiquidGlassTabBar({
+/// 普通标签栏（Android / 其它平台）：纯色背景 + 顶部描边，无模糊与折射。
+class _PlainTabBar extends StatelessWidget {
+  const _PlainTabBar({
     super.key,
     required this.items,
     required this.index,
-    required this.specularShift,
     required this.onChanged,
   });
 
   final List<_TabItem> items;
   final int index;
-  final double specularShift;
   final ValueChanged<int> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    return _GlassSurface(
-      borderRadius: 31,
+    return Container(
       height: 62,
-      specularShift: specularShift,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        child: Row(
-          children: [
-            for (var i = 0; i < items.length; i++)
-              Expanded(
-                child: _TabButton(
-                  item: items[i],
-                  selected: i == index,
-                  onTap: () => onChanged(i),
-                ),
-              ),
-          ],
-        ),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+        boxShadow: const [
+          BoxShadow(color: Color(0x141F2329), blurRadius: 12, offset: Offset(0, 4)),
+        ],
       ),
-    );
-  }
-}
-
-/// 收起态的小圆泡按钮。
-class _GlassBubbleButton extends StatelessWidget {
-  const _GlassBubbleButton({required this.item, required this.onTap});
-
-  final _TabItem item;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: '展开 ${item.label} 标签栏',
-      child: GestureDetector(
-        onTap: onTap,
-        child: _GlassSurface(
-          borderRadius: 27,
-          height: 54,
-          prominent: true,
-          child: SizedBox(
-            width: 54,
-            child: Center(
-              child: Icon(item.activeIcon, size: 22, color: AppColors.primary),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Expanded(
+              child: _TabButton(
+                item: items[i],
+                selected: i == index,
+                onTap: () => onChanged(i),
+              ),
             ),
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -389,32 +201,12 @@ class _TabButton extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
+          duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(25),
-            gradient: selected
-                ? LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Colors.white.withAlpha(250),
-                      Colors.white.withAlpha(215),
-                    ],
-                  )
-                : null,
-            border: selected
-                ? Border.all(color: Colors.white.withAlpha(230), width: 0.9)
-                : null,
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: const Color(0x1A1F2329),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : null,
+            color: selected ? AppColors.primarySoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,

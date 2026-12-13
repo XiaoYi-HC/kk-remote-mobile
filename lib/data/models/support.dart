@@ -252,6 +252,7 @@ class TicketAttachment {
     this.id = 0,
     this.fileName = '',
     this.filePath = '',
+    this.url = '',
     this.mime = '',
     this.size = 0,
   });
@@ -259,6 +260,9 @@ class TicketAttachment {
   final int id;
   final String fileName;
   final String filePath;
+
+  /// 服务端下发的可访问地址（新版本后端会返回），优先于 filePath 使用。
+  final String url;
   final String mime;
   final int size;
 
@@ -267,6 +271,7 @@ class TicketAttachment {
       id: asInt(json['id']),
       fileName: asString(json['fileName']),
       filePath: asString(json['filePath']),
+      url: asString(json['url']),
       mime: asString(json['mime']),
       size: asInt(json['size']),
     );
