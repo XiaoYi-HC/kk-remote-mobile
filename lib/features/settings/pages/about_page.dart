@@ -21,7 +21,8 @@ import '../../../widgets/app_dialogs.dart';
 import '../../../widgets/brand_logo.dart';
 import '../../../widgets/settings_widgets.dart';
 import '../../../widgets/mobile_page.dart';
-import '../widgets/protocol_sheet.dart';
+import '../../../data/protocol_texts.dart';
+import 'web_page.dart';
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
@@ -270,9 +271,24 @@ class _AboutPageState extends State<AboutPage> {
     );
   }
 
+  static const Map<String, String> _protocolPaths = {
+    'user': '/terms',
+    'privacy': '/privacy',
+    'children': '/children-privacy',
+    'third_party': '/third-party',
+  };
+
   Future<void> _showProtocol(String type) async {
-    // 在关于页内以底部弹层展示协议，避免跳转到独立页面。
-    await showProtocolSheet(context, type);
+    // 在 App 内新开页面，用内嵌 WebView 打开官网对应协议链接（不跳外部浏览器）。
+    final path = _protocolPaths[type] ?? '/privacy';
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WebPage(
+          title: ProtocolTexts.titleOf(type),
+          url: '${AppConstants.officialSite}$path',
+        ),
+      ),
+    );
   }
 
   Future<void> _copyOfficialSite() async {
