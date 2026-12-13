@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:uuid/uuid.dart';
@@ -89,15 +90,21 @@ class HostShareController extends ChangeNotifier {
         uuid = const Uuid().v4();
         await store.setString(_deviceUuidKey, uuid);
       }
+      final hardwareId = await _hardwareId();
       final secret = store.getString(_deviceSecretKey) ?? '';
       // 注册时携带当前用户 token，便于后端把设备归属到账号（后端未启用时会被忽略）。
       _api.setToken(_services.api.token);
       final reg = await _api.register(
         deviceUuid: uuid,
+        hardwareId: hardwareId,
         name: Platform.isIOS ? 'KK远程 iPhone' : 'KK远程 Android 手机',
         osVersion: Platform.operatingSystemVersion,
         deviceSecret: secret,
       );
+      // 服务端按硬件指纹找回设备时会回传规范 uuid，保存后重装/清数据也能保持识别码不变。
+      if (reg.deviceUuid.isNotEmpty && reg.deviceUuid != uuid) {
+        await store.setString(_deviceUuidKey, reg.deviceUuid);
+      }
       if (reg.deviceSecret.isNotEmpty) {
         await store.setString(_deviceSecretKey, reg.deviceSecret);
       }
@@ -124,6 +131,24 @@ class HostShareController extends ChangeNotifier {
     } finally {
       _initializing = false;
     }
+  }
+
+  /// 与硬件绑定的稳定标识：Android 用 Android ID，iOS 用 identifierForVendor。
+  Future<String> _hardwareId() async {
+    try {
+      final info = DeviceInfoPlugin();
+      if (Platform.isAndroid) {
+        final android = await info.androidInfo;
+        if (android.id.isNotEmpty) return 'android:${android.id}';
+      } else if (Platform.isIOS) {
+        final ios = await info.iosInfo;
+        final vendor = ios.identifierForVendor ?? '';
+        if (vendor.isNotEmpty) return 'ios:$vendor';
+      }
+    } catch (_) {
+      // 取不到就退回空串，服务端仍按 uuid 处理。
+    }
+    return '';
   }
 
   Future<List<IceServerConfig>> _loadIceServers() async {

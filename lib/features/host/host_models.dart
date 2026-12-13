@@ -11,6 +11,7 @@ class HostRegistration {
     required this.verificationExpiresAt,
     required this.signalingUrl,
     required this.apiBaseUrl,
+    this.deviceUuid = '',
   });
 
   final int deviceId;
@@ -22,6 +23,9 @@ class HostRegistration {
   final String signalingUrl;
   final String apiBaseUrl;
 
+  /// 服务端返回的规范 uuid（按硬件指纹找回设备后可能与本机不同），需要持久化。
+  final String deviceUuid;
+
   factory HostRegistration.fromJson(Map<String, dynamic> json) {
     return HostRegistration(
       deviceId: asInt(json['deviceId']),
@@ -32,6 +36,7 @@ class HostRegistration {
       verificationExpiresAt: asInt(json['verificationExpiresAt']),
       signalingUrl: asString(json['signalingUrl']),
       apiBaseUrl: asString(json['apiBaseUrl']),
+      deviceUuid: asString(json['deviceUuid']),
     );
   }
 
@@ -51,6 +56,7 @@ class HostRegistration {
       verificationExpiresAt: verificationExpiresAt ?? this.verificationExpiresAt,
       signalingUrl: signalingUrl,
       apiBaseUrl: apiBaseUrl,
+      deviceUuid: deviceUuid,
     );
   }
 }

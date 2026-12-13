@@ -254,6 +254,8 @@ class _ScanPageState extends State<ScanPage>
       extra: ConnectArgs(
         deviceCode: result.deviceCode,
         deviceName: result.deviceName,
+        verifyCode: result.verifyCode,
+        autoConnect: true,
         showBindOption: true,
       ),
     );
@@ -268,7 +270,11 @@ class _ScanPageState extends State<ScanPage>
         final map = asMap(jsonDecode(text));
         final code = asString(map['deviceCode'] ?? map['code'] ?? map['device']);
         if (_isDeviceCode(code)) {
-          return _ScanResult(code, asString(map['name'] ?? map['deviceName']));
+          return _ScanResult(
+            code,
+            asString(map['name'] ?? map['deviceName']),
+            asString(map['verifyCode'] ?? map['secret'] ?? map['password']),
+          );
         }
       } catch (_) {}
     }
@@ -279,7 +285,14 @@ class _ScanPageState extends State<ScanPage>
           uri.queryParameters['code'] ??
           uri.queryParameters['device'];
       if (code != null && _isDeviceCode(code)) {
-        return _ScanResult(code, uri.queryParameters['name'] ?? '');
+        return _ScanResult(
+          code,
+          uri.queryParameters['name'] ?? '',
+          uri.queryParameters['verifyCode'] ??
+              uri.queryParameters['secret'] ??
+              uri.queryParameters['password'] ??
+              '',
+        );
       }
     }
     final compact = text.replaceAll(RegExp(r'\s+'), '');
@@ -916,8 +929,11 @@ class _ScanActionButton extends StatelessWidget {
 }
 
 class _ScanResult {
-  const _ScanResult(this.deviceCode, this.deviceName);
+  const _ScanResult(this.deviceCode, this.deviceName, [this.verifyCode = '']);
 
   final String deviceCode;
   final String deviceName;
+
+  /// 二维码里携带的验证码（桌面端本机被控页生成），为空表示需要用户手动输入。
+  final String verifyCode;
 }

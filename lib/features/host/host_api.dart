@@ -27,6 +27,7 @@ class HostApi {
     required String osVersion,
     String model = '',
     String? deviceSecret,
+    String hardwareId = '',
   }) async {
     final data = await _api.post('/client/agent/register', data: {
       'deviceUuid': deviceUuid,
@@ -35,6 +36,7 @@ class HostApi {
       'osVersion': osVersion,
       'model': model,
       'appVersion': AppConstants.appVersion,
+      if (hardwareId.isNotEmpty) 'hardwareId': hardwareId,
       if (deviceSecret != null && deviceSecret.isNotEmpty) 'deviceSecret': deviceSecret,
       'capabilities': {
         'screen': true,

@@ -38,7 +38,16 @@ class _ConnectPageState extends State<ConnectPage> {
   void initState() {
     super.initState();
     _codeController = TextEditingController(text: widget.args.deviceCode);
+    // 扫码进来时二维码已带验证码，直接预填并自动发起连接，无需用户再输入。
+    _credentialController.text = widget.args.verifyCode;
     _saveDevice = widget.args.showBindOption;
+    if (widget.args.autoConnect &&
+        widget.args.deviceCode.isNotEmpty &&
+        widget.args.verifyCode.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _connect();
+      });
+    }
   }
 
   @override

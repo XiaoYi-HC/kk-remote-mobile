@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -219,9 +222,14 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         ? all.where((item) => _mobileShareLabels.contains(item.label)).toList()
         : all;
 
-    return Container(
+    // iOS 使用液态玻璃工具栏：背景保持透明玻璃态，只有激活项图标与文字变蓝。
+    final glass = Platform.isIOS && !widget.simplified;
+
+    final container = Container(
       // 手机屏幕共享时工具栏不铺底色，避免遮挡共享画面；按钮自身保留半透明底保证可读性。
-      color: widget.simplified ? Colors.transparent : const Color(0xD91A1D23),
+      color: widget.simplified
+          ? Colors.transparent
+          : (glass ? Colors.transparent : const Color(0xD91A1D23)),
       child: SafeArea(
         top: false,
         child: Column(
@@ -279,6 +287,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                   itemBuilder: (context, index) => _ToolButton(
                     item: items[index],
                     transparent: widget.simplified,
+                    glass: glass,
                   ),
 
                 ),
@@ -286,6 +295,26 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
               secondChild: const SizedBox(width: double.infinity, height: 0),
             ),
           ],
+        ),
+      ),
+    );
+
+    if (!glass) return container;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.white.withAlpha(34), Colors.white.withAlpha(14)],
+            ),
+            border: Border(
+              top: BorderSide(color: Colors.white.withAlpha(70), width: 0.6),
+            ),
+          ),
+          child: container,
         ),
       ),
     );
@@ -309,17 +338,22 @@ class _ToolItem {
 }
 
 class _ToolButton extends StatelessWidget {
-  const _ToolButton({required this.item, this.transparent = false});
+  const _ToolButton({required this.item, this.transparent = false, this.glass = false});
 
   final _ToolItem item;
 
   /// 工具栏透明时，为图标与文字补一层浅色投影与圆形底，避免在画面中看不清。
   final bool transparent;
 
+  /// iOS 液态玻璃：底色保持中性半透明，只有激活项图标/文字变蓝。
+  final bool glass;
+
   @override
   Widget build(BuildContext context) {
     final color = item.color ??
-        (item.active ? AppColors.primary : (transparent ? Colors.white : Colors.white70));
+        (item.active
+            ? AppColors.primary
+            : (transparent || glass ? Colors.white : Colors.white70));
     return Semantics(
       button: true,
       label: item.label,
@@ -338,8 +372,12 @@ class _ToolButton extends StatelessWidget {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: item.active
-                      ? AppColors.primary.withAlpha(40)
-                      : (transparent ? Colors.black.withAlpha(96) : Colors.transparent),
+                      ? (glass
+                          ? Colors.white.withAlpha(40)
+                          : AppColors.primary.withAlpha(40))
+                      : (glass
+                          ? Colors.white.withAlpha(14)
+                          : (transparent ? Colors.black.withAlpha(96) : Colors.transparent)),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(item.icon, size: 19, color: color),
@@ -352,8 +390,8 @@ class _ToolButton extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 9,
                   color: color,
-                  shadows: transparent
-                      ? const [Shadow(color: Colors.black87, blurRadius: 6)]
+                  shadows: (transparent || glass)
+                      ? const [Shadow(color: Colors.black54, blurRadius: 6)]
                       : null,
                 ),
               ),
