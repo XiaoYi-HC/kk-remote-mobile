@@ -262,6 +262,41 @@ class MeetingSharerController extends ChangeNotifier {
     }
   }
 
+  Timer? _reconnectTimer;
+  int _reconnectAttempts = 0;
+
+  void _scheduleReconnect() {
+    if (_disposed) return;
+    _reconnectTimer?.cancel();
+    _reconnectAttempts += 1;
+    final delay = _reconnectAttempts <= 3 ? 2 : 5;
+    _reconnectTimer = Timer(Duration(seconds: delay), () async {
+      if (_disposed) return;
+      final token = services.api.token;
+      if (token == null || token.isEmpty) return;
+      try {
+        await _signaling.connect(
+          signalingUrl: services.signalingUrl.isNotEmpty
+              ? services.signalingUrl
+              : AppConstants.defaultSignalingUrl,
+          token: token,
+          role: 'controller',
+          platform: 'android',
+          version: AppConstants.appVersion,
+        );
+        _wsConnected = true;
+        _reconnectAttempts = 0;
+        _send('room.bind', data: {'roomNo': roomNo});
+        if (sharing) {
+          _send('share.start', data: {'quality': 'hd'});
+        }
+        notifyListeners();
+      } catch (_) {
+        _scheduleReconnect();
+      }
+    });
+  }
+
   Future<MediaStreamTrack?> _waitVideoTrack() async {
     for (var i = 0; i < 20; i++) {
       final tracks = _screenStream?.getVideoTracks() ?? const <MediaStreamTrack>[];
@@ -424,6 +459,8 @@ class MeetingSharerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     _eventsSub?.cancel();
     _eventsSub = null;
     unawaited(_cleanupMedia());
