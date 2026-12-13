@@ -1,0 +1,386 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import '../../core/constants/app_constants.dart';
+import '../../core/utils/json_utils.dart';
+import '../../data/models/common.dart';
+import '../../data/ws/signaling_client.dart';
+import '../../state/app_services.dart';
+import 'meeting_api.dart';
+
+/// 分享链接条目。
+class MeetingShareLinkItem {
+  MeetingShareLinkItem(this.json);
+
+  final Map<String, dynamic> json;
+
+  int get id => asInt(json['id']);
+  String get url => asString(json['url']);
+  bool get hasPassword => json['hasPassword'] == true;
+  bool get revoked => json['revokedAt'] != null;
+  int get maxViewers => asInt(json['maxViewers']);
+  String get expiresAt => asString(json['expiresAt']);
+  int get visits => asInt(json['visits']);
+}
+
+/// 会议屏幕共享（共享者侧）控制器。
+///
+/// 共享者以登录身份连接信令（role=controller），绑定会议房间后：
+/// - 每位网页观众独立建立一条 PeerConnection（同一屏幕轨道可复用）；
+/// - SDP/ICE 通过 webrtc.offer / webrtc.answer / webrtc.ice（带 to 字段）定向转发；
+/// - 共享开关通过 share.start / share.stop 广播到所有网页观众。
+class MeetingSharerController extends ChangeNotifier {
+  MeetingSharerController(this.services) : _api = MeetingApi(services);
+
+  final AppServices services;
+  final MeetingApi _api;
+  final SignalingClient _signaling = SignalingClient();
+
+  StreamSubscription<SignalingMessage>? _eventsSub;
+
+  String roomNo = '';
+  String shareState = 'idle';
+  int viewers = 0;
+  bool sharing = false;
+  bool starting = false;
+  bool busy = false;
+  String? error;
+  List<MeetingShareLinkItem> links = const [];
+
+  MediaStream? _screenStream;
+  final Map<String, RTCPeerConnection> _peers = <String, RTCPeerConnection>{};
+  List<IceServerConfig> _iceServers = const [];
+  MediaStreamTrack? _videoTrack;
+  bool _wsConnected = false;
+  bool _disposed = false;
+
+  bool get wsConnected => _wsConnected;
+  int get peerCount => _peers.length;
+
+  Future<void> init() async {
+    if (_disposed) return;
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      _iceServers = await _api.iceServers();
+      final room = await _api.roomStart(title: '屏幕共享');
+      roomNo = asString(room['roomNo']);
+      shareState = asString(room['shareState']).isEmpty ? 'idle' : asString(room['shareState']);
+      await refreshLinks();
+    } catch (e) {
+      error = '初始化失败：$e';
+    } finally {
+      busy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> refreshLinks() async {
+    if (roomNo.isEmpty) return;
+    try {
+      final raw = await _api.listShares(roomNo);
+      links = raw.map(MeetingShareLinkItem.new).toList();
+      final room = await _api.roomGet(roomNo);
+      viewers = asInt(room['viewers']);
+      shareState = asString(room['shareState']).isEmpty ? shareState : asString(room['shareState']);
+      notifyListeners();
+    } catch (_) {
+      // 列表刷新失败不打断共享
+    }
+  }
+
+  Future<MeetingShareLinkItem?> createLink({
+    required int expireMinutes,
+    required String password,
+    required int maxViewers,
+    required bool turnFallback,
+    required bool readOnly,
+  }) async {
+    if (roomNo.isEmpty) {
+      await init();
+    }
+    if (roomNo.isEmpty) return null;
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      final data = await _api.createShare(
+        roomNo: roomNo,
+        expireMinutes: expireMinutes,
+        password: password,
+        maxViewers: maxViewers,
+        turnFallback: turnFallback,
+        readOnly: readOnly,
+      );
+      await refreshLinks();
+      return MeetingShareLinkItem(data);
+    } catch (e) {
+      error = '生成分享链接失败：$e';
+      return null;
+    } finally {
+      busy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> revokeLink(int id) async {
+    try {
+      await _api.revokeShare(id);
+      await refreshLinks();
+    } catch (e) {
+      error = '撤销失败：$e';
+      notifyListeners();
+    }
+  }
+
+  /// 开始共享：连接信令 → 绑定房间 → 采集屏幕 → 通知服务端共享开始。
+  Future<bool> startSharing() async {
+    if (sharing || starting || _disposed) return sharing;
+    starting = true;
+    error = null;
+    notifyListeners();
+    try {
+      if (roomNo.isEmpty) {
+        await init();
+        if (roomNo.isEmpty) throw Exception('会议房间创建失败');
+      }
+      final token = services.api.token;
+      if (token == null || token.isEmpty) throw Exception('请先登录');
+
+      await _connectSignaling(token);
+      _send('room.bind', data: {'roomNo': roomNo});
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      // Android 14+ 必须先启动 mediaProjection 类型前台服务
+      if (Platform.isAndroid) {
+        await services.native.startScreenShareService();
+      }
+      final constraints = <String, dynamic>{
+        'video': Platform.isIOS ? {'deviceId': 'broadcast'} : {'frameRate': 24},
+        'audio': false,
+      };
+      _screenStream = await navigator.mediaDevices.getDisplayMedia(constraints);
+      _videoTrack = await _waitVideoTrack();
+      if (_videoTrack == null) {
+        throw Exception('没有拿到屏幕画面，请确认已允许录屏');
+      }
+
+      sharing = true;
+      _send('share.start', data: {'quality': 'hd'});
+      unawaited(_api.shareStart(roomNo).catchError((_) {}));
+      shareState = 'live';
+      notifyListeners();
+      return true;
+    } catch (e) {
+      error = '开始共享失败：$e';
+      await _cleanupMedia();
+      return false;
+    } finally {
+      starting = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> stopSharing() async {
+    if (!sharing) return;
+    sharing = false;
+    shareState = 'idle';
+    _send('share.stop', data: {});
+    unawaited(_api.shareStop(roomNo).catchError((_) {}));
+    await _cleanupMedia();
+    notifyListeners();
+  }
+
+  Future<void> leave() async {
+    if (sharing) {
+      await stopSharing();
+    }
+    await _eventsSub?.cancel();
+    _eventsSub = null;
+    await _signaling.dispose();
+    _wsConnected = false;
+  }
+
+  Future<void> _connectSignaling(String token) async {
+    if (_wsConnected) return;
+    final url = services.signalingUrl.isNotEmpty
+        ? services.signalingUrl
+        : AppConstants.defaultSignalingUrl;
+    await _signaling.connect(
+      signalingUrl: url,
+      token: token,
+      role: 'controller',
+      platform: 'android',
+      version: AppConstants.appVersion,
+    );
+    _wsConnected = true;
+    _eventsSub ??= _signaling.events.listen(_handleSignal);
+  }
+
+  void _handleSignal(SignalingMessage message) {
+    if (_disposed) return;
+    switch (message.type) {
+      case 'room.state':
+        final state = asString(message.data['state']);
+        if (state.isNotEmpty) shareState = state;
+        viewers = asInt(message.data['viewers']);
+        notifyListeners();
+        break;
+      case 'share.viewer.request':
+        final viewerId = asString(message.data['viewerId']);
+        if (viewerId.isNotEmpty) unawaited(_offerToViewer(viewerId));
+        break;
+      case 'share.viewer.leave':
+        final viewerId = asString(message.data['viewerId']);
+        if (viewerId.isNotEmpty) unawaited(_closePeer(viewerId));
+        break;
+      case 'webrtc.answer':
+        final from = asString(message.data['from']);
+        final sdp = asString(message.data['sdp']);
+        if (from.isNotEmpty && sdp.isNotEmpty) {
+          unawaited(_applyAnswer(from, sdp));
+        }
+        break;
+      case 'webrtc.ice':
+        final from = asString(message.data['from']);
+        final candidate = asString(message.data['candidate']);
+        if (from.isNotEmpty && candidate.isNotEmpty) {
+          unawaited(_applyIce(from, message.data));
+        }
+        break;
+      case 'session.closed':
+        sharing = false;
+        shareState = 'idle';
+        notifyListeners();
+        break;
+      default:
+        break;
+    }
+  }
+
+  Future<MediaStreamTrack?> _waitVideoTrack() async {
+    for (var i = 0; i < 20; i++) {
+      final tracks = _screenStream?.getVideoTracks() ?? const <MediaStreamTrack>[];
+      if (tracks.isNotEmpty) return tracks.first;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    return null;
+  }
+
+  Future<RTCPeerConnection?> _ensurePeer(String viewerId) async {
+    final track = _videoTrack;
+    if (track == null) return null;
+    final existing = _peers[viewerId];
+    if (existing != null) return existing;
+
+    final config = <String, dynamic>{
+      'iceServers': _iceServers.map((item) => item.toWebRtcJson()).toList(),
+      'sdpSemantics': 'unified-plan',
+      'bundlePolicy': 'max-bundle',
+      'rtcpMuxPolicy': 'require',
+    };
+    final pc = await createPeerConnection(config);
+    _peers[viewerId] = pc;
+
+    pc.onIceCandidate = (candidate) {
+      final value = candidate.candidate;
+      if (value == null || value.isEmpty) return;
+      _send('webrtc.ice', data: {
+        'to': viewerId,
+        'candidate': value,
+        'sdpMid': candidate.sdpMid,
+        'sdpMLineIndex': candidate.sdpMLineIndex,
+      });
+    };
+    pc.onConnectionState = (state) {
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        unawaited(_closePeer(viewerId));
+      }
+    };
+
+    await pc.addTrack(track, _screenStream!);
+    return pc;
+  }
+
+  Future<void> _offerToViewer(String viewerId) async {
+    try {
+      final pc = await _ensurePeer(viewerId);
+      if (pc == null) return;
+      final offer = await pc.createOffer({'offerToReceiveVideo': 0, 'offerToReceiveAudio': 0});
+      await pc.setLocalDescription(offer);
+      _send('webrtc.offer', data: {
+        'to': viewerId,
+        'sdp': offer.sdp ?? '',
+        'type': 'offer',
+      });
+    } catch (e) {
+      if (kDebugMode) debugPrint('meeting offer failed: $e');
+      await _closePeer(viewerId);
+    }
+  }
+
+  Future<void> _applyAnswer(String viewerId, String sdp) async {
+    final pc = _peers[viewerId];
+    if (pc == null) return;
+    try {
+      await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+    } catch (e) {
+      if (kDebugMode) debugPrint('meeting answer failed: $e');
+    }
+  }
+
+  Future<void> _applyIce(String viewerId, Map<String, dynamic> data) async {
+    final pc = _peers[viewerId];
+    if (pc == null) return;
+    try {
+      await pc.addCandidate(RTCIceCandidate(
+        asString(data['candidate']),
+        asStringOrNull(data['sdpMid']),
+        data['sdpMLineIndex'] is int ? data['sdpMLineIndex'] as int : null,
+      ));
+    } catch (_) {}
+  }
+
+  Future<void> _closePeer(String viewerId) async {
+    final pc = _peers.remove(viewerId);
+    if (pc == null) return;
+    try {
+      await pc.close();
+      await pc.dispose();
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  void _send(String type, {Map<String, dynamic>? data}) {
+    if (!_wsConnected) return;
+    _signaling.send(type, data: data);
+  }
+
+  Future<void> _cleanupMedia() async {
+    for (final id in _peers.keys.toList()) {
+      await _closePeer(id);
+    }
+    try {
+      await _videoTrack?.stop();
+    } catch (_) {}
+    _videoTrack = null;
+    try {
+      await _screenStream?.dispose();
+    } catch (_) {}
+    _screenStream = null;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _eventsSub?.cancel();
+    _eventsSub = null;
+    unawaited(_cleanupMedia());
+    unawaited(_signaling.dispose());
+    super.dispose();
+  }
+}

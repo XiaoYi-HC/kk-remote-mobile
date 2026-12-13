@@ -31,6 +31,7 @@ import '../features/settings/pages/accessibility_page.dart';
 import '../features/settings/pages/audio_settings_page.dart';
 import '../features/settings/pages/connection_settings_page.dart';
 import '../features/settings/pages/display_settings_page.dart';
+import '../features/meeting/meeting_page.dart';
 import '../features/settings/pages/downloads_page.dart';
 import '../features/settings/pages/file_settings_page.dart';
 import '../features/settings/pages/gamepad_settings_page.dart';
@@ -150,6 +151,10 @@ GoRouter buildRouter(AuthProvider auth, {GlobalKey<NavigatorState>? navigatorKey
         builder: (context, state) => DownloadsPage(
           initialTab: int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0,
         ),
+      ),
+      GoRoute(
+        path: '/meeting/share',
+        builder: (context, state) => const MeetingSharePage(),
       ),
       GoRoute(
         path: '/settings/security',
