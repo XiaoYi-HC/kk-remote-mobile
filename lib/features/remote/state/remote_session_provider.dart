@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -39,6 +40,16 @@ class RemoteSessionProvider extends ChangeNotifier {
               ))
           .toList();
     }
+    // 网络恢复（如后台被系统断网、切换 Wi-Fi/流量）时立即重连，不必等退避计时器。
+    _networkSub = Connectivity().onConnectivityChanged.listen((results) {
+      final online = results.any((item) => item != ConnectivityResult.none);
+      if (!online || _disposed || _closedByUser || stage == RemoteStage.failed) return;
+      if (connected || _starting) return;
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+      _reconnectAttempts = 0;
+      unawaited(_reconnect());
+    });
   }
 
   final AppServices services;
@@ -50,6 +61,7 @@ class RemoteSessionProvider extends ChangeNotifier {
   PeerConnectionManager? _peer;
   RTCVideoRenderer? renderer;
   final List<StreamSubscription<dynamic>> _subs = [];
+  StreamSubscription<List<ConnectivityResult>>? _networkSub;
   Timer? _durationTimer;
   Timer? _reconnectTimer;
   Timer? _uiTicker;
@@ -616,20 +628,30 @@ class RemoteSessionProvider extends ChangeNotifier {
   void _handleSignalingLost(String message) {
     if (_closedByUser) return;
     if (stage == RemoteStage.failed) return;
-    if (settings.autoReconnect && _reconnectAttempts < 3) {
-      _reconnectAttempts++;
-      connectionNotice = '信令断开，${
-        settings.reconnectInterval
-      } 秒后自动重连（$_reconnectAttempts/3）';
-      notifyListeners();
-      _reconnectTimer?.cancel();
-      _reconnectTimer = Timer(
-        Duration(seconds: math.max(1, settings.reconnectInterval)),
-        _reconnect,
-      );
+    if (!settings.autoReconnect) {
+      _fail('network_unreachable', message.isEmpty ? '网络连接中断' : message);
       return;
     }
-    _fail('network_unreachable', message.isEmpty ? '网络连接中断' : message);
+    // 后台挂起、系统限网、弱网都可能导致一次重连失败：改为指数退避持续重试，
+    // 避免十几分钟后达到次数上限直接判“离线”。
+    if (_reconnectAttempts >= 120) {
+      _fail('network_unreachable', message.isEmpty ? '网络连接中断' : message);
+      return;
+    }
+    _reconnectAttempts++;
+    final delay = _retryDelay(_reconnectAttempts);
+    connectionNotice = '连接中断，${delay} 秒后自动重连（第 $_reconnectAttempts 次）';
+    notifyListeners();
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(Duration(seconds: delay), _reconnect);
+  }
+
+  /// 重连退避：首次用设置的间隔，之后 5/10/20/30/60 秒封顶。
+  int _retryDelay(int attempt) {
+    final base = math.max(1, settings.reconnectInterval);
+    if (attempt <= 1) return base;
+    const steps = [5, 10, 20, 30, 60];
+    return steps[math.min(attempt - 2, steps.length - 1)];
   }
 
   Future<void> _reconnect() async {
@@ -977,6 +999,8 @@ class RemoteSessionProvider extends ChangeNotifier {
     }
     _stopTicking();
     _reconnectTimer?.cancel();
+    _networkSub?.cancel();
+    _networkSub = null;
     for (final sub in _subs) {
       await sub.cancel();
     }
@@ -1020,6 +1044,8 @@ class RemoteSessionProvider extends ChangeNotifier {
     _durationTimer?.cancel();
     _uiTicker?.cancel();
     _reconnectTimer?.cancel();
+    _networkSub?.cancel();
+    _networkSub = null;
     for (final sub in _subs) {
       sub.cancel();
     }

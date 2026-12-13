@@ -45,6 +45,8 @@ class SignalingClient {
   String _sessionId = '';
   bool _disposed = false;
   bool _awaitingPong = false;
+  /// 连续未收到任何下行消息的心跳轮数；后台被限流时允许多等几轮再判定断线。
+  int _missedPongs = 0;
   DateTime? _lastInboundAt;
 
   final StreamController<SignalingMessage> _events =
@@ -103,13 +105,13 @@ class SignalingClient {
   void _handleRaw(dynamic raw) {
     try {
       _lastInboundAt = DateTime.now();
+      // 任何下行消息都说明连接仍然活着，重置心跳探活计数。
+      _awaitingPong = false;
+      _missedPongs = 0;
       final map = asMap(jsonDecode(raw.toString()));
       final type = asString(map['type']);
       if (type.isEmpty) return;
-      if (type == 'pong') {
-        _awaitingPong = false;
-        return;
-      }
+      if (type == 'pong') return;
       final sessionId = asString(map['sessionId']);
       if (sessionId.isNotEmpty) _sessionId = sessionId;
       _events.add(SignalingMessage(
@@ -130,15 +132,21 @@ class SignalingClient {
   void _startHeartbeat() {
     _heartbeat?.cancel();
     _awaitingPong = false;
+    _missedPongs = 0;
     _heartbeat = Timer.periodic(const Duration(seconds: 20), (_) {
       if (_awaitingPong) {
-        // 上一轮 ping 没有收到 pong，说明连接已半开，主动断开触发重连。
-        _events.add(const SignalingMessage(
-          type: 'socket.error',
-          message: '信令心跳超时，连接已失效',
-        ));
-        close();
-        return;
+        _missedPongs++;
+        // 后台被系统限流时可能连续几轮拿不到 pong，连续 3 轮（约 60 秒）才判定断线。
+        if (_missedPongs >= 3) {
+          _events.add(const SignalingMessage(
+            type: 'socket.error',
+            message: '信令心跳超时，连接已失效',
+          ));
+          close();
+          return;
+        }
+      } else {
+        _missedPongs = 0;
       }
       _awaitingPong = true;
       send('ping');
