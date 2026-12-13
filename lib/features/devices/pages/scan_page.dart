@@ -204,7 +204,7 @@ class _ScanPageState extends State<ScanPage>
 
   Future<void> _handleQrLogin(String ticket) async {
     final services = context.read<AppServices>();
-    // 标记“已扫描”并把本机设备名带给服务端，桌面端确认页据此展示扫码设备。
+    // 标记“已扫描”，随后在手机端跳转到“扫码登录”确认页，由手机侧完成确认。
     try {
       await services.api.post('/client/auth/qr/scan', data: {
         'ticket': ticket,
@@ -212,11 +212,8 @@ class _ScanPageState extends State<ScanPage>
       });
     } catch (_) {}
     if (!mounted) return;
-    // 不再在本机弹确认框：桌面端会跳到“扫码登录”确认页，由电脑侧完成确认。
     _flashController.forward(from: 0);
-    _showHint('已扫码，请在电脑上确认登录', force: true);
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (mounted) context.pop();
+    context.pushReplacement('/qr-login-confirm', extra: ticket);
   }
 
   /// 供桌面端确认页展示的扫码设备名称。

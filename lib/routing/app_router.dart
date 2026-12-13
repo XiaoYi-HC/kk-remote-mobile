@@ -19,6 +19,7 @@ import '../features/auth/state/auth_provider.dart';
 import '../features/devices/pages/connect_page.dart';
 import '../features/devices/pages/device_detail_page.dart';
 import '../features/devices/pages/scan_page.dart';
+import '../features/auth/pages/qr_login_confirm_page.dart';
 import '../features/devices/state/connect_args.dart';
 import '../features/files/pages/remote_files_page.dart';
 import '../features/host/host_share_page.dart';
@@ -90,6 +91,13 @@ GoRouter buildRouter(AuthProvider auth, {GlobalKey<NavigatorState>? navigatorKey
         },
       ),
       GoRoute(path: '/scan', builder: (context, state) => const ScanPage()),
+      GoRoute(
+        path: '/qr-login-confirm',
+        builder: (context, state) {
+          final ticket = state.extra;
+          return QrLoginConfirmPage(ticket: ticket is String ? ticket : '');
+        },
+      ),
       GoRoute(
         path: '/remote',
         builder: (context, state) {
