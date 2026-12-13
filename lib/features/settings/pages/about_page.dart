@@ -236,11 +236,37 @@ class _AboutPageState extends State<AboutPage> {
       }
     } else if (action == 'share') {
       try {
-        await Share.shareXFiles([XFile(path)], text: 'KK远程 $version 安装包');
+        // iPad/iOS 的分享面板必须给出锚点矩形，否则会报
+        // “sharePositionOrigin argument must be set / must be non-zero”。
+        await Share.shareXFiles(
+          [XFile(path)],
+          text: 'KK远程 $version 安装包',
+          sharePositionOrigin: _shareOriginRect(),
+        );
       } catch (e) {
         if (mounted) _showSnack('导出失败：$e');
       }
     }
+  }
+
+  /// 计算分享面板锚点：优先用当前页面矩形，取不到时退回屏幕中心的小矩形。
+  Rect _shareOriginRect() {
+    final object = context.findRenderObject();
+    if (object is RenderBox && object.hasSize) {
+      final size = object.size;
+      if (size.width > 0 && size.height > 0) {
+        return object.localToGlobal(Offset.zero) & size;
+      }
+    }
+    final screen = MediaQuery.of(context).size;
+    if (screen.width <= 0 || screen.height <= 0) {
+      return const Rect.fromLTWH(0, 0, 1, 1);
+    }
+    return Rect.fromCenter(
+      center: Offset(screen.width / 2, screen.height / 2),
+      width: 2,
+      height: 2,
+    );
   }
 
   Future<void> _showProtocol(String type) async {
