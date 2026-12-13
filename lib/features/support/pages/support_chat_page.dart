@@ -387,38 +387,49 @@ class _SupportChatPageState extends State<SupportChatPage> with WidgetsBindingOb
                 Expanded(
                   child: NotificationListener<ScrollNotification>(
                     onNotification: (notification) {
-                      // 只有用户主动拖动并到达列表顶部时才加载历史，避免进入页面自动触发。
+                      // 用户主动下拉到顶部时加载更早的历史；内容不足一屏时普通滚动不会触发，
+                      // 因此同时监听过度滚动（OverscrollNotification），保证下拉手势始终可用。
                       if (notification is ScrollUpdateNotification &&
                           notification.dragDetails != null &&
                           notification.metrics.pixels <= 8) {
                         _loadHistory();
+                      } else if (notification is OverscrollNotification &&
+                          notification.dragDetails != null &&
+                          notification.metrics.pixels <= 0 &&
+                          notification.overscroll < 0) {
+                        _loadHistory();
                       }
                       return false;
                     },
-                    child: ListView.builder(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                      itemCount: _chat.messages.length + 1 + (_chat.agentTyping ? 1 : 0),
-                      itemBuilder: (context, index) {
-                        if (index == 0) return _buildHistoryHeader();
-                        final messageIndex = index - 1;
-                        if (messageIndex >= _chat.messages.length) {
-                          return const Padding(
-                            padding: EdgeInsets.only(top: 4, bottom: 8),
-                            child: Row(
-                              children: [
-                                _TypingDots(),
-                                SizedBox(width: 6),
-                                Text(
-                                  '客服正在输入…',
-                                  style: TextStyle(fontSize: 10, color: AppColors.textTertiary),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
-                        return _MessageBubble(message: _chat.messages[messageIndex]);
-                      },
+                    child: RefreshIndicator(
+                      color: AppColors.primary,
+                      onRefresh: _loadHistory,
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                        itemCount: _chat.messages.length + 1 + (_chat.agentTyping ? 1 : 0),
+                        itemBuilder: (context, index) {
+                          if (index == 0) return _buildHistoryHeader();
+                          final messageIndex = index - 1;
+                          if (messageIndex >= _chat.messages.length) {
+                            return const Padding(
+                              padding: EdgeInsets.only(top: 4, bottom: 8),
+                              child: Row(
+                                children: [
+                                  _TypingDots(),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    '客服正在输入…',
+                                    style: TextStyle(fontSize: 10, color: AppColors.textTertiary),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                          return _MessageBubble(message: _chat.messages[messageIndex]);
+                        },
+                      ),
                     ),
                   ),
                 ),
