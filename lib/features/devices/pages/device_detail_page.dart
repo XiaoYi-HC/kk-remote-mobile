@@ -55,6 +55,27 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     }
   }
 
+  Future<void> _clearSessions() async {
+    final ok = await showConfirmDialog(
+      context,
+      title: '清空连接记录',
+      content: '确定清空全部已结束的连接记录？会话详情、性能指标与聊天归档都会被删除，且不可恢复。',
+      confirmText: '清空',
+      danger: true,
+    );
+    if (!ok) return;
+    try {
+      final deleted = await context.read<AppServices>().sessionApi.clearAll();
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('已清空 $deleted 条连接记录')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('清空失败：$e')));
+    }
+  }
+
   Future<void> _wakeOnLan() async {
     try {
       final result = await context.read<AppServices>().deviceApi.wakeOnLan(widget.deviceId);
@@ -334,7 +355,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       'audio': '音频采集',
       'quality': '画质预设',
       'clipboardSync': '剪贴板同步',
-      'privacyDefault': '默认隐私黑屏',
+      'privacyDefault': '默认隐私屏保',
       'captureDisplay': '采集显示器',
     };
     return labels[key] ?? key;
@@ -386,17 +407,25 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       );
     }
     return SettingsGroup(
-      children: sessions
-          .map(
-            (session) => SettingsTile(
-              title: Formatters.date(session.startedAt),
-              subtitle:
-                  '${session.transport.isEmpty ? '未知传输' : session.transport.toUpperCase()} · ${Formatters.seconds(session.durationSec)} · RTT ${session.avgRttMs}ms',
-              leading: const IconBadge(icon: Icons.history_rounded),
-              showDivider: session != sessions.last,
-            ),
-          )
-          .toList(),
+      children: [
+        ...sessions.map(
+          (session) => SettingsTile(
+            title: Formatters.date(session.startedAt),
+            subtitle:
+                '${session.transport.isEmpty ? '未知传输' : session.transport.toUpperCase()} · ${Formatters.seconds(session.durationSec)} · RTT ${session.avgRttMs}ms',
+            leading: const IconBadge(icon: Icons.history_rounded),
+            showDivider: session != sessions.last,
+          ),
+        ),
+        SettingsTile(
+          title: '清空全部连接记录',
+          subtitle: '仅清除已结束的会话',
+          leading: const IconBadge(icon: Icons.delete_sweep_outlined),
+          danger: true,
+          onTap: _clearSessions,
+          showDivider: false,
+        ),
+      ],
     );
   }
 }

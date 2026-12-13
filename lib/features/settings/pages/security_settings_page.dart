@@ -140,7 +140,7 @@ class SecuritySettingsPage extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.fromLTRB(18, 0, 18, 0),
             child: Text(
-              'KK远程默认端到端加密传输音视频与控制指令。隐私黑屏开启后，被控电脑本地屏幕将变黑，仅主控端可见画面。应用锁与剪贴板同步只保存在本机设置中，不会上传到服务器。',
+              'KK远程默认端到端加密传输音视频与控制指令。隐私屏保开启后，被控电脑本地屏幕将变黑，仅主控端可见画面。应用锁与剪贴板同步只保存在本机设置中，不会上传到服务器。',
               style: TextStyle(fontSize: 11, height: 1.7, color: AppColors.textTertiary),
             ),
           ),

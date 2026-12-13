@@ -190,7 +190,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         onTap: widget.onCamera,
       ),
       _ToolItem(
-        label: '隐私黑屏',
+        label: '隐私屏保',
         icon: widget.privacyEnabled ? Icons.visibility_off_rounded : Icons.visibility_outlined,
         active: widget.privacyEnabled,
         onTap: widget.onPrivacy,

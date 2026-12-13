@@ -915,7 +915,7 @@ class _BrandPanel extends StatelessWidget {
           const SizedBox(height: 26),
           ...const [
             _BrandPoint(icon: Icons.bolt_rounded, text: 'P2P 直连，低延迟画面传输'),
-            _BrandPoint(icon: Icons.lock_outline_rounded, text: '端到端加密，隐私黑屏保护'),
+            _BrandPoint(icon: Icons.lock_outline_rounded, text: '端到端加密，隐私屏保保护'),
             _BrandPoint(icon: Icons.devices_rounded, text: '手机随时连接 Windows 电脑'),
           ],
         ],

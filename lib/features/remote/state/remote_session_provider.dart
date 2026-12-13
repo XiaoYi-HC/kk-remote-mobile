@@ -822,7 +822,7 @@ class RemoteSessionProvider extends ChangeNotifier {
   }
 
   Future<bool> togglePrivacy(bool value) async {
-    // 隐私黑屏由被控端权威执行，主控仅发送同步消息，最终状态以 privacy.sync 回传为准。
+    // 隐私屏保由被控端权威执行，主控仅发送同步消息，最终状态以 privacy.sync 回传为准。
     _signaling.sendPrivacy(value);
     _signaling.sendControlRequest(action: 'privacy.set', payload: {'enabled': value});
     // 信令可能正在重连，同时走已建立的 control 数据通道，避免指令丢失。

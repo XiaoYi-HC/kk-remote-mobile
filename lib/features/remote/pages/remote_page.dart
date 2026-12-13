@@ -460,7 +460,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
     if (!enabled || !mounted) return;
     await _session.togglePrivacy(target);
-    _showMessage(target ? '隐私黑屏已开启' : '隐私黑屏已关闭');
+    _showMessage(target ? '隐私屏保已开启' : '隐私屏保已关闭');
   }
 
   Future<void> _toggleOrientation() async {

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_colors.dart';
 
-/// 隐私黑屏确认弹窗：开启/关闭均需用户明确确认。
+/// 隐私屏保确认弹窗：开启/关闭均需用户明确确认。
 class PrivacyDialog extends StatelessWidget {
   const PrivacyDialog({
     super.key,
@@ -43,7 +43,7 @@ class PrivacyDialog extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 Text(
-                  closing ? '关闭隐私黑屏' : '开启隐私黑屏',
+                  closing ? '关闭隐私屏保' : '开启隐私屏保',
                   style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -113,7 +113,7 @@ class PrivacyDialog extends StatelessWidget {
   }
 }
 
-/// 返回 true 表示用户确认切换隐私黑屏。
+/// 返回 true 表示用户确认切换隐私屏保。
 Future<bool> showPrivacyDialog(
   BuildContext context, {
   required bool currentlyEnabled,
