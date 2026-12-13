@@ -1002,39 +1002,6 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                  if (!mobileShare && session.privacyBlackScreen)
-                    Positioned.fill(
-                      child: ColoredBox(
-                        color: Colors.black.withAlpha(140),
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.visibility_off_rounded,
-                                color: Colors.white70,
-                                size: 40,
-                              ),
-                              const SizedBox(height: 10),
-                              const Text(
-                                '隐私黑屏已开启',
-                                style: TextStyle(color: Colors.white, fontSize: 14),
-                              ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                '被控电脑本地屏幕已隐藏',
-                                style: TextStyle(color: Colors.white54, fontSize: 11),
-                              ),
-                              const SizedBox(height: 14),
-                              FilledButton(
-                                onPressed: _togglePrivacy,
-                                child: const Text('关闭隐私黑屏'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
                   if (!mobileShare && _gamepadVisible)
                     Positioned.fill(
                       child: SafeArea(
@@ -1164,20 +1131,6 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 icon: Icons.visibility_rounded,
                                 text: '观看模式 · 键鼠输入已暂停',
                                 color: AppColors.primary,
-                              ),
-                            if (session.privacyBlackScreen)
-                              _statusBanner(
-                                icon: Icons.visibility_off_rounded,
-                                text: '隐私黑屏已开启，对方本地屏幕已隐藏',
-                                color: AppColors.warning,
-                                action: TextButton(
-                                  onPressed: _togglePrivacy,
-                                  style: TextButton.styleFrom(
-                                    minimumSize: const Size(48, 28),
-                                    foregroundColor: AppColors.warning,
-                                  ),
-                                  child: const Text('关闭', style: TextStyle(fontSize: 11)),
-                                ),
                               ),
                             if (session.transport.isRelay)
                               _statusBanner(
