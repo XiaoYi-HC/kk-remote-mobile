@@ -39,8 +39,9 @@ jobs:
         run: |
           flutter pub get
           python3 scripts/patch_android_screen_capture.py
-          # 只打 arm64-v8a 单架构包：安卓真机几乎全是 arm64，体积从 113MB 降到 40MB 左右。
-          flutter build apk --release --target-platform android-arm64 \
+          # 分架构打包后只发布 arm64-v8a：安卓真机几乎全是 arm64，体积从 113MB 降到 40MB 左右。
+          # 注意：普通 --target-platform 仍会把插件 AAR 里的其他 ABI 带进来，必须用 split-per-abi。
+          flutter build apk --release --split-per-abi \
             --dart-define=API_BASE_URL="$API_BASE_URL" \
             --dart-define=SIGNALING_URL="$SIGNALING_URL"
 
@@ -48,5 +49,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: KKRemote-android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
