@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../../../core/theme/app_colors.dart';
-import '../../../state/app_services.dart';
-import '../../../widgets/mobile_page.dart';
-import '../meeting_sharer_controller.dart';
+import '../../core/theme/app_colors.dart';
+import '../../state/app_services.dart';
+import '../../widgets/mobile_page.dart';
+import 'meeting_sharer_controller.dart';
 
 /// 会议屏幕共享页：发起共享、配置分享链接、查看在线观众。
 class MeetingSharePage extends StatefulWidget {
