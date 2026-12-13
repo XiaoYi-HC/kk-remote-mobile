@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -202,44 +204,35 @@ class _ScanPageState extends State<ScanPage>
 
   Future<void> _handleQrLogin(String ticket) async {
     final services = context.read<AppServices>();
-    // 先标记“已扫描”，桌面端可以立即提示用户去手机确认。
+    // 标记“已扫描”并把本机设备名带给服务端，桌面端确认页据此展示扫码设备。
     try {
-      await services.api.post('/client/auth/qr/scan', data: {'ticket': ticket});
+      await services.api.post('/client/auth/qr/scan', data: {
+        'ticket': ticket,
+        'deviceName': await _deviceLabel(),
+      });
     } catch (_) {}
     if (!mounted) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('确认登录电脑端'),
-        content: const Text('确认在电脑上登录当前 KK远程 账号？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('确认登录'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (confirmed != true) {
-      _handled = false;
-      return;
-    }
+    // 不再在本机弹确认框：桌面端会跳到“扫码登录”确认页，由电脑侧完成确认。
+    _flashController.forward(from: 0);
+    _showHint('已扫码，请在电脑上确认登录', force: true);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (mounted) context.pop();
+  }
+
+  /// 供桌面端确认页展示的扫码设备名称。
+  Future<String> _deviceLabel() async {
     try {
-      await services.api.post('/client/auth/qr/confirm', data: {'ticket': ticket});
-      if (!mounted) return;
-      _flashController.forward(from: 0);
-      _showHint('已确认登录，电脑端即将进入', force: true);
-      await Future<void>.delayed(const Duration(milliseconds: 900));
-      if (mounted) context.pop();
-    } catch (error) {
-      if (!mounted) return;
-      _showHint('登录确认失败：$error', force: true);
-      _handled = false;
+      final info = DeviceInfoPlugin();
+      if (Platform.isIOS) {
+        final ios = await info.iosInfo;
+        final name = ios.name.trim();
+        return name.isEmpty ? 'iPhone' : name;
+      }
+      final android = await info.androidInfo;
+      final label = '${android.brand} ${android.model}'.trim();
+      return label.isEmpty ? 'Android 手机' : label;
+    } catch (_) {
+      return Platform.isIOS ? 'iPhone' : 'Android 手机';
     }
   }
 
