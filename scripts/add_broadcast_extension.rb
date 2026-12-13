@@ -4,6 +4,11 @@
 require 'xcodeproj'
 
 root = File.expand_path('..', __dir__)
+
+# 版本号统一从 pubspec.yaml 读取，避免扩展 target 的版本与主工程漂移（曾硬编码 1.2.12 导致显示旧版本）。
+pubspec = File.read(File.join(root, 'pubspec.yaml'))
+pub_version = pubspec[/^version:\s*([^\s+]+)/, 1] || '1.0.0'
+pub_build = pubspec[/^version:\s*[^\s+]+\+(\d+)/, 1] || '1'
 project_path = File.join(root, 'ios', 'Runner.xcodeproj')
 target_name = 'BroadcastUploadExtension'
 extension_bundle_id = 'com.kk.remote.BroadcastUploadExtension'
@@ -39,8 +44,8 @@ target.build_configurations.each do |config|
   settings['SKIP_INSTALL'] = 'YES'
   settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
   settings['TARGETED_DEVICE_FAMILY'] = '1,2'
-  settings['MARKETING_VERSION'] = '1.2.12'
-  settings['CURRENT_PROJECT_VERSION'] = '48'
+  settings['MARKETING_VERSION'] = pub_version
+  settings['CURRENT_PROJECT_VERSION'] = pub_build
   settings['GENERATE_INFOPLIST_FILE'] = 'NO'
   settings['LD_RUNPATH_SEARCH_PATHS'] =
     '$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks'
