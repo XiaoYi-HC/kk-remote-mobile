@@ -311,10 +311,12 @@ class MeetingSharerController extends ChangeNotifier {
       final pc = await _ensurePeer(viewerId);
       if (pc == null) return;
       final offer = await pc.createOffer({'offerToReceiveVideo': 0, 'offerToReceiveAudio': 0});
-      await pc.setLocalDescription(offer);
+      // Safari 对 VP8/VP9 支持不稳定：发送前裁剪 offer，仅保留 H.264 载荷，避免观众端黑屏。
+      final sdp = _keepH264Only(offer.sdp ?? '');
+      await pc.setLocalDescription(RTCSessionDescription(sdp, 'offer'));
       _send('webrtc.offer', data: {
         'to': viewerId,
-        'sdp': offer.sdp ?? '',
+        'sdp': sdp,
         'type': 'offer',
       });
     } catch (e) {
@@ -353,6 +355,51 @@ class MeetingSharerController extends ChangeNotifier {
       await pc.dispose();
     } catch (_) {}
     notifyListeners();
+  }
+
+  /// 只保留 H.264 载荷：Safari 对 VP8/VP9 支持不稳定，强制 H.264 可避免观众端黑屏。
+  /// 仅处理 m=video 段，音频段保持原样；没有 H.264 能力时回退原始 SDP。
+  String _keepH264Only(String sdp) {
+    if (sdp.isEmpty) return sdp;
+    final lines = sdp.split('\r\n');
+    final codecs = <String, String>{};
+    for (final line in lines) {
+      final match = RegExp(r'^a=rtpmap:(\d+)\s+([^/]+)/').firstMatch(line);
+      if (match != null) codecs[match.group(1)!] = match.group(2)!.toUpperCase();
+    }
+    final h264 = codecs.entries.where((e) => e.value == 'H264').map((e) => e.key).toSet();
+    if (h264.isEmpty) return sdp;
+
+    final out = <String>[];
+    var inVideo = false;
+    for (final line in lines) {
+      if (line.startsWith('m=')) {
+        inVideo = line.startsWith('m=video ');
+        if (inVideo) {
+          final parts = line.split(' ');
+          final header = parts.take(3).toList();
+          final pts = parts.skip(3).where(h264.contains).toList();
+          out.add(pts.isEmpty ? line : '${header.join(' ')} ${pts.join(' ')}');
+        } else {
+          out.add(line);
+        }
+        continue;
+      }
+      if (inVideo &&
+          (line.startsWith('a=rtpmap:') ||
+              line.startsWith('a=fmtp:') ||
+              line.startsWith('a=rtcp-fb:'))) {
+        final match = RegExp(r'^a=(?:rtpmap|fmtp|rtcp-fb):(\d+)').firstMatch(line);
+        if (match == null) {
+          out.add(line);
+          continue;
+        }
+        if (h264.contains(match.group(1))) out.add(line);
+        continue;
+      }
+      out.add(line);
+    }
+    return out.join('\r\n');
   }
 
   void _send(String type, {Map<String, dynamic>? data}) {
