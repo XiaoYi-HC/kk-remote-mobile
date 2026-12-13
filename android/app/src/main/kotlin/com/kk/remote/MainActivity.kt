@@ -7,14 +7,17 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Rational
 import android.util.Log
 import android.view.InputDevice
 import android.view.WindowManager
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -161,6 +164,7 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(allowed)
                     }
                     "saveImageToGallery" -> saveImageToGallery(call.argument<String>("path"), result)
+                    "installApk" -> result.success(installApk(call.argument<String>("path")))
                     "getInitialLink" -> result.success(intent?.dataString)
                     else -> result.notImplemented()
                 }
@@ -258,6 +262,40 @@ class MainActivity : FlutterFragmentActivity() {
             }
             runOnUiThread { result.success(success) }
         }.start()
+    }
+
+    /** 调起系统安装器安装下载好的 APK；未授予安装未知应用权限时跳到授权页。 */
+    private fun installApk(path: String?): Boolean {
+        if (path.isNullOrEmpty()) return false
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0L) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (error: Exception) {
+                Log.w("MainActivity", "open unknown sources settings failed", error)
+            }
+            return false
+        }
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (error: Exception) {
+            Log.e("MainActivity", "installApk failed", error)
+            false
+        }
     }
 
     private fun listGamepads(): List<Map<String, Any>> {

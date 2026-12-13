@@ -1,14 +1,20 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/download_paths.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/utils/json_utils.dart';
 import '../../../state/app_services.dart';
 import '../../../widgets/app_dialogs.dart';
@@ -61,43 +67,179 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   Future<void> _checkUpdate() async {
+    if (_checking) return;
     setState(() => _checking = true);
     try {
       final platform = Platform.isIOS ? 'ios' : 'android';
-      final data = asMap(await context.read<AppServices>().api.get(
-            '/client/versions/latest',
-            query: {'platform': platform, 'version': _currentVersion},
-          ));
+      final services = context.read<AppServices>();
+      final data = asMap(await services.api.get(
+        '/client/versions/latest',
+        query: {'platform': platform, 'version': _currentVersion},
+      ));
       if (!mounted) return;
-      if (data.isEmpty) {
-        await showInfoDialog(context, title: '检查更新', content: '当前已是最新版本。');
-        return;
-      }
       final version = asString(data['version']);
-      final changelog = asString(data['changelog']);
-      final downloadUrl = asString(data['downloadUrl']);
-      final force = asBool(data['forceUpdate']);
       if (version.isEmpty || _compareVersion(version, _currentVersion) <= 0) {
         await showInfoDialog(context, title: '检查更新', content: '当前已是最新版本。');
         return;
       }
-      if (!mounted) return;
-      final update = await showConfirmDialog(
-        context,
-        title: force ? '发现强制更新' : '发现新版本 $version',
-        content: changelog.isEmpty ? '建议更新到最新版本以获得更好的体验。' : changelog,
-        confirmText: '立即更新',
-        cancelText: '稍后',
-      );
-      if (update && downloadUrl.isNotEmpty) {
-        await launchUrl(Uri.parse(downloadUrl), mode: LaunchMode.externalApplication);
+      final downloadUrl = asString(data['downloadUrl']);
+      if (downloadUrl.isEmpty) {
+        await showInfoDialog(
+          context,
+          title: '检查更新',
+          content: '服务端暂未提供 $version 的安装包，请稍后再试。',
+        );
+        return;
       }
+      await _downloadUpdate(version: version, url: downloadUrl);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('检查更新失败：$e')));
-      }
+      if (mounted) _showSnack('检查更新失败：$e');
     } finally {
       if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// 后台自动下载最新安装包，遵守「不展示下载链接」的要求，进度与结果都在应用内反馈。
+  Future<void> _downloadUpdate({required String version, required String url}) async {
+    final services = context.read<AppServices>();
+    final dir = await resolveDownloadDirectory(configured: services.settings.downloadDir);
+    final segments = Uri.parse(url).pathSegments;
+    final fileName = segments.isEmpty
+        ? 'KKRemote-$version.${Platform.isIOS ? 'ipa' : 'apk'}'
+        : segments.last;
+    final savePath = p.join(dir.path, fileName);
+
+    final progress = ValueNotifier<double>(0);
+    final receivedBytes = ValueNotifier<int>(0);
+    final totalBytes = ValueNotifier<int>(0);
+    final cancelToken = CancelToken();
+    var cancelled = false;
+    var dialogClosed = false;
+
+    if (!mounted) return;
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => _UpdateDownloadDialog(
+        version: version,
+        progress: progress,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        onCancel: () {
+          cancelled = true;
+          dialogClosed = true;
+          cancelToken.cancel('user_cancelled');
+          Navigator.of(dialogContext).pop();
+        },
+      ),
+    ));
+
+    try {
+      await services.api.download(
+        url,
+        savePath,
+        cancelToken: cancelToken,
+        onProgress: (received, total) {
+          receivedBytes.value = received;
+          totalBytes.value = total;
+          if (total > 0) progress.value = (received / total).clamp(0, 1).toDouble();
+        },
+      );
+    } catch (e) {
+      if (!dialogClosed) {
+        dialogClosed = true;
+        _closeTopDialog();
+      }
+      if (!mounted) return;
+      if (cancelled) {
+        _showSnack('已取消下载');
+        return;
+      }
+      try {
+        final partial = File(savePath);
+        if (await partial.exists()) await partial.delete();
+      } catch (_) {}
+      _showSnack('安装包下载失败：$e');
+      return;
+    }
+    if (!dialogClosed) {
+      dialogClosed = true;
+      _closeTopDialog();
+    }
+    if (!mounted || cancelled) return;
+    progress.value = 1;
+    await _showDownloadedDialog(version: version, path: savePath);
+  }
+
+  void _closeTopDialog() {
+    if (!mounted) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    if (navigator.canPop()) navigator.pop();
+  }
+
+  Future<void> _showDownloadedDialog({required String version, required String path}) async {
+    final services = context.read<AppServices>();
+    var size = 0;
+    try {
+      size = await File(path).length();
+    } catch (_) {}
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('下载完成 · $version'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '安装包已保存（${Formatters.bytes(size)}）：',
+              style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 6),
+            SelectableText(path, style: const TextStyle(fontSize: 11)),
+            const SizedBox(height: 10),
+            Text(
+              Platform.isAndroid
+                  ? '点击「立即安装」调起系统安装器；若提示禁止安装，请在系统设置中允许 KK远程 安装未知应用。'
+                  : '未签名 IPA 无法在手机上直接安装，可导出到「文件」后连接电脑用 AltStore / Sideloadly 安装。',
+              style: const TextStyle(fontSize: 11, color: AppColors.textTertiary, height: 1.5),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('稍后'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(
+              Platform.isAndroid ? 'install' : 'share',
+            ),
+            child: Text(Platform.isAndroid ? '立即安装' : '导出安装包'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'install') {
+      final ok = await services.native.installApk(path);
+      if (!ok && mounted) {
+        _showSnack('未获得安装权限，请在系统设置中允许安装未知应用后重试');
+      }
+    } else if (action == 'share') {
+      try {
+        await Share.shareXFiles([XFile(path)], text: 'KK远程 $version 安装包');
+      } catch (e) {
+        if (mounted) _showSnack('导出失败：$e');
+      }
     }
   }
 
@@ -146,7 +288,7 @@ class _AboutPageState extends State<AboutPage> {
             children: [
               SettingsTile(
                 title: '检查更新',
-                subtitle: _checking ? '正在检查…' : '获取最新版本与更新说明',
+                subtitle: _checking ? '正在检查…' : '自动下载并安装最新版本，无需手动下载',
                 leading: const IconBadge(icon: Icons.system_update_alt_rounded),
                 trailing: _checking
                     ? const SizedBox(
@@ -199,6 +341,71 @@ class _AboutPageState extends State<AboutPage> {
             ),
           ),
 
+        ],
+      ),
+    );
+  }
+}
+
+/// 安装包下载进度弹窗：百分比、已下载/总大小与取消入口。
+class _UpdateDownloadDialog extends StatelessWidget {
+  const _UpdateDownloadDialog({
+    required this.version,
+    required this.progress,
+    required this.receivedBytes,
+    required this.totalBytes,
+    required this.onCancel,
+  });
+
+  final String version;
+  final ValueNotifier<double> progress;
+  final ValueNotifier<int> receivedBytes;
+  final ValueNotifier<int> totalBytes;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        title: Text('正在下载 $version'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ValueListenableBuilder<double>(
+              valueListenable: progress,
+              builder: (context, value, _) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: value <= 0 ? null : value,
+                        minHeight: 8,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '${(value * 100).toStringAsFixed(0)}%'
+                      ' · ${Formatters.bytes(receivedBytes.value)}'
+                      '${totalBytes.value > 0 ? ' / ${Formatters.bytes(totalBytes.value)}' : ''}',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              '安装包在后台自动下载，请保持网络连接。',
+              style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: onCancel, child: const Text('取消下载')),
         ],
       ),
     );

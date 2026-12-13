@@ -252,6 +252,19 @@ class NativeBridge {
     }
   }
 
+  /// 调起系统安装器安装已下载的 APK（Android）；iOS 返回 false。
+  Future<bool> installApk(String path) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('installApk', {'path': path}) ?? false;
+    } on PlatformException catch (error) {
+      debugPrint('installApk failed: ${error.message}');
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<bool> startRemoteForegroundService({bool mic = false}) async {
     try {
       return await _channel.invokeMethod<bool>(

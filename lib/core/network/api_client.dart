@@ -162,6 +162,32 @@ class ApiClient {
     );
   }
 
+  /// 下载任意地址（如安装包）到本地文件，支持进度回调与取消。
+  Future<void> download(
+    String url,
+    String savePath, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      await _dio.download(
+        url,
+        savePath,
+        cancelToken: cancelToken,
+        onReceiveProgress: onProgress,
+        options: Options(
+          receiveTimeout: const Duration(minutes: 20),
+          sendTimeout: const Duration(minutes: 1),
+          followRedirects: true,
+          validateStatus: (status) => status != null && status >= 200 && status < 300,
+        ),
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw _mapDioError(error);
+    }
+  }
+
   /// 统一处理鉴权失效：先尝试刷新 token 并重试一次，失败才通知外部登出。
   Future<T> _withAuthRetry<T>(
     Future<T> Function() run, {
