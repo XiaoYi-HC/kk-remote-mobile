@@ -21,6 +21,7 @@ import '../../../widgets/app_dialogs.dart';
 import '../../../widgets/brand_logo.dart';
 import '../../../widgets/settings_widgets.dart';
 import '../../../widgets/mobile_page.dart';
+import '../widgets/protocol_sheet.dart';
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
@@ -270,7 +271,8 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   Future<void> _showProtocol(String type) async {
-    await context.push('/settings/protocol/$type');
+    // 在关于页内以底部弹层展示协议，避免跳转到独立页面。
+    await showProtocolSheet(context, type);
   }
 
   Future<void> _copyOfficialSite() async {
