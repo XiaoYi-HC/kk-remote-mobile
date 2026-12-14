@@ -341,8 +341,33 @@ class MeetingSharerController extends ChangeNotifier {
     return pc;
   }
 
+  /// 屏幕轨道可能因切后台、系统回收或录屏被停止而丢失，这里做一次兜底重采。
+  Future<void> _restartCapture() async {
+    try {
+      _screenStream = await navigator.mediaDevices.getDisplayMedia(<String, dynamic>{
+        'video': Platform.isIOS ? {'deviceId': 'broadcast'} : {'frameRate': 24},
+        'audio': false,
+      });
+      _videoTrack = await _waitVideoTrack();
+    } catch (e) {
+      error = '重新采集屏幕失败：$e';
+      notifyListeners();
+    }
+  }
+
   Future<void> _offerToViewer(String viewerId) async {
     try {
+      // 观众请求到达时轨道丢失（常见于共享端切后台后被系统回收），先重采再建连，
+      // 否则观众端会一直停在“正在验证分享链接”。
+      if (_videoTrack == null) {
+        _videoTrack = await _waitVideoTrack();
+        if (_videoTrack == null) await _restartCapture();
+      }
+      if (_videoTrack == null) {
+        error = '屏幕采集未就绪，请回到 App 重新开始共享';
+        notifyListeners();
+        return;
+      }
       final pc = await _ensurePeer(viewerId);
       if (pc == null) return;
       final offer = await pc.createOffer({'offerToReceiveVideo': 0, 'offerToReceiveAudio': 0});
