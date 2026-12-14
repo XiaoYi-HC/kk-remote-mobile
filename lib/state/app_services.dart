@@ -10,6 +10,7 @@ import '../data/api/device_api.dart';
 import '../data/api/session_api.dart';
 import '../data/api/support_api.dart';
 import '../data/lan/lan_discovery_service.dart';
+import '../features/meeting/meeting_sharer_controller.dart';
 import 'settings_provider.dart';
 
 /// 全局服务容器，避免页面重复构造 API 与平台服务。
@@ -41,6 +42,10 @@ class AppServices {
 
   NativeBridge get native => NativeBridge.instance;
   NotificationService get notifications => NotificationService.instance;
+
+  /// 会议屏幕共享控制器：全局单例，离开会议页后共享继续，重新进入仍可控制。
+  MeetingSharerController? _meetingSharer;
+  MeetingSharerController get meetingSharer => _meetingSharer ??= MeetingSharerController(this);
 
   /// 客服 WebSocket 与 REST API 同源：http(s)://host:8080/api/v1 -> ws(s)://host:8080/ws/support。
   String get supportSocketUrl {

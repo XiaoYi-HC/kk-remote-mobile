@@ -56,12 +56,20 @@ class MeetingSharerController extends ChangeNotifier {
   MediaStreamTrack? _videoTrack;
   bool _wsConnected = false;
   bool _disposed = false;
+  bool _initializing = false;
 
   bool get wsConnected => _wsConnected;
   int get peerCount => _peers.length;
 
   Future<void> init() async {
     if (_disposed) return;
+    // 控制器是全局单例：从会议页返回再进入时复用原房间，避免丢掉正在进行的共享。
+    if (roomNo.isNotEmpty) {
+      await refreshLinks();
+      return;
+    }
+    if (_initializing) return;
+    _initializing = true;
     busy = true;
     error = null;
     notifyListeners();
@@ -74,6 +82,7 @@ class MeetingSharerController extends ChangeNotifier {
     } catch (e) {
       error = '初始化失败：$e';
     } finally {
+      _initializing = false;
       busy = false;
       if (!_disposed) notifyListeners();
     }
@@ -479,6 +488,11 @@ class MeetingSharerController extends ChangeNotifier {
       await _screenStream?.dispose();
     } catch (_) {}
     _screenStream = null;
+    if (Platform.isAndroid) {
+      try {
+        await services.native.stopScreenShareService();
+      } catch (_) {}
+    }
   }
 
   @override

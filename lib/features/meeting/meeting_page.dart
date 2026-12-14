@@ -34,7 +34,8 @@ class _MeetingSharePageState extends State<MeetingSharePage> {
   @override
   void initState() {
     super.initState();
-    _controller = MeetingSharerController(context.read<AppServices>());
+    // 共享控制器挂在整个 App 生命周期上：离开本页共享不会中断，回来仍可继续控制。
+    _controller = context.read<AppServices>().meetingSharer;
     _controller.addListener(_onChanged);
     _controller.init();
   }
@@ -42,7 +43,6 @@ class _MeetingSharePageState extends State<MeetingSharePage> {
   @override
   void dispose() {
     _controller.removeListener(_onChanged);
-    _controller.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -246,6 +246,13 @@ class _MeetingSharePageState extends State<MeetingSharePage> {
             Text(
               controller.error!,
               style: const TextStyle(fontSize: 11.5, color: AppColors.danger, height: 1.5),
+            ),
+          ],
+          if (sharing) ...[
+            const SizedBox(height: 8),
+            const Text(
+              '离开本页共享不会中断，观众画面保持播放；回到本页可随时停止共享。',
+              style: TextStyle(fontSize: 11, color: AppColors.textTertiary, height: 1.5),
             ),
           ],
         ],
