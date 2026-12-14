@@ -241,6 +241,10 @@ class _MeetingSharePageState extends State<MeetingSharePage> {
               ),
             ),
           ),
+          if (sharing) ...[
+            const SizedBox(height: 14),
+            _audioBar(controller),
+          ],
           if (controller.error != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -256,6 +260,83 @@ class _MeetingSharePageState extends State<MeetingSharePage> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  /// 会议操作栏：麦克风开/关与扬声器静音，与网页端保持同一套交互。
+  Widget _audioBar(MeetingSharerController controller) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          _audioButton(
+            icon: controller.micOn ? Icons.mic_rounded : Icons.mic_off_rounded,
+            label: controller.micOn ? '麦克风' : '已静音',
+            active: controller.micOn,
+            onTap: controller.toggleMic,
+          ),
+          const SizedBox(width: 8),
+          _audioButton(
+            icon: controller.speakerOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+            label: controller.speakerOn ? '扬声器' : '已静音',
+            active: controller.speakerOn,
+            onTap: controller.toggleSpeaker,
+          ),
+          const Spacer(),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '观众开麦 ${controller.viewerTalkers}/${controller.viewers}',
+                style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+              ),
+              if (controller.micError.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    controller.micError,
+                    style: const TextStyle(fontSize: 10, color: AppColors.warning),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _audioButton({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required Future<void> Function() onTap,
+  }) {
+    final color = active ? AppColors.primary : AppColors.textTertiary;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => onTap(),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? AppColors.primarySoft : AppColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: active ? AppColors.primary : AppColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(fontSize: 12, color: color)),
+          ],
+        ),
       ),
     );
   }

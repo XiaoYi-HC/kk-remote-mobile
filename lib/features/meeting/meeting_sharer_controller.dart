@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/utils/json_utils.dart';
@@ -52,11 +53,23 @@ class MeetingSharerController extends ChangeNotifier {
 
   MediaStream? _screenStream;
   final Map<String, RTCPeerConnection> _peers = <String, RTCPeerConnection>{};
+  final Map<String, RTCRtpSender> _micSenders = <String, RTCRtpSender>{};
   List<IceServerConfig> _iceServers = const [];
   MediaStreamTrack? _videoTrack;
   bool _wsConnected = false;
   bool _disposed = false;
   bool _initializing = false;
+
+  // ---------- 语音（会议内双向通话） ----------
+  MediaStream? _micStream;
+  MediaStreamTrack? _micTrack;
+  bool micOn = false;
+  bool speakerOn = true;
+  String micError = '';
+  /// 观众麦克风状态：viewerId -> 是否开麦。
+  final Map<String, bool> _viewerMic = <String, bool>{};
+
+  int get viewerTalkers => _viewerMic.values.where((value) => value).length;
 
   bool get wsConnected => _wsConnected;
   int get peerCount => _peers.length;
@@ -178,8 +191,17 @@ class MeetingSharerController extends ChangeNotifier {
         throw Exception('没有拿到屏幕画面，请确认已允许录屏');
       }
 
+      // 语音：共享端默认开麦，观众能直接听到讲解；拿不到麦克风不影响看画面。
+      await _prepareMicrophone();
+      micOn = _micTrack != null;
+      _micTrack?.enabled = micOn;
+      try {
+        await Helper.setSpeakerphoneOn(true);
+      } catch (_) {}
+
       sharing = true;
       _send('share.start', data: {'quality': 'hd'});
+      _sendMediaState();
       unawaited(_api.shareStart(roomNo).catchError((_) {}));
       shareState = 'live';
       notifyListeners();
@@ -214,6 +236,100 @@ class MeetingSharerController extends ChangeNotifier {
     _wsConnected = false;
   }
 
+  /// 采集麦克风（默认静音），轨道会挂到每个观众连接的音频 transceiver 上。
+  Future<void> _prepareMicrophone() async {
+    if (!(Platform.isAndroid || Platform.isIOS)) return;
+    if (_micStream != null) return;
+    try {
+      final status = await Permission.microphone.request();
+      if (!status.isGranted) {
+        micError = status.isPermanentlyDenied ? '麦克风权限已被禁用，请到系统设置中开启' : '未获得麦克风权限';
+        return;
+      }
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': {
+          'echoCancellation': true,
+          'noiseSuppression': true,
+          'autoGainControl': true,
+        },
+        'video': false,
+      });
+      final tracks = stream.getAudioTracks();
+      if (tracks.isEmpty) {
+        await stream.dispose();
+        micError = '未检测到可用的麦克风';
+        return;
+      }
+      _micStream = stream;
+      _micTrack = tracks.first;
+      _micTrack!.enabled = false;
+      micError = '';
+    } catch (e) {
+      micError = '麦克风初始化失败：$e';
+    }
+  }
+
+  /// 麦克风开/关：切换本地音轨启用状态，并同步给网页端。
+  Future<void> toggleMic() async {
+    if (!sharing) return;
+    if (_micTrack == null) {
+      await _prepareMicrophone();
+      final track = _micTrack;
+      if (track == null) {
+        error = micError.isEmpty ? '当前无法使用麦克风' : micError;
+        notifyListeners();
+        return;
+      }
+      // 连接建立后才拿到麦克风：直接替换音频发送轨道，无需重新协商。
+      track.enabled = true;
+      for (final sender in _micSenders.values) {
+        try {
+          await sender.replaceTrack(track);
+        } catch (_) {}
+      }
+      micOn = true;
+      try {
+        await Helper.setSpeakerphoneOn(true);
+      } catch (_) {}
+      _sendMediaState();
+      notifyListeners();
+      return;
+    }
+    micOn = !micOn;
+    _micTrack!.enabled = micOn;
+    _sendMediaState();
+    notifyListeners();
+  }
+
+  /// 扬声器开/关：静音或恢复所有观众的语音播放。
+  Future<void> toggleSpeaker() async {
+    speakerOn = !speakerOn;
+    await _applyRemoteAudio();
+    _sendMediaState();
+    notifyListeners();
+  }
+
+  Future<void> _applyRemoteAudio() async {
+    for (final pc in _peers.values) {
+      try {
+        final receivers = await pc.getReceivers();
+        for (final receiver in receivers) {
+          final track = receiver.track;
+          if (track != null && track.kind == 'audio') {
+            track.enabled = speakerOn;
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  void _sendMediaState() {
+    _send('media.state', data: {
+      'micOn': micOn,
+      'speakerOn': speakerOn,
+    });
+  }
+
   Future<void> _connectSignaling(String token) async {
     if (_wsConnected) return;
     final url = services.signalingUrl.isNotEmpty
@@ -245,7 +361,21 @@ class MeetingSharerController extends ChangeNotifier {
         break;
       case 'share.viewer.leave':
         final viewerId = asString(message.data['viewerId']);
-        if (viewerId.isNotEmpty) unawaited(_closePeer(viewerId));
+        if (viewerId.isNotEmpty) {
+          _viewerMic.remove(viewerId);
+          unawaited(_closePeer(viewerId));
+          notifyListeners();
+        }
+        break;
+      case 'media.state':
+        // 观众上报的麦克风状态：用于共享端展示「谁在开麦」。
+        if (asString(message.data['role']) == 'viewer') {
+          final viewerId = asString(message.data['from']);
+          if (viewerId.isNotEmpty) {
+            _viewerMic[viewerId] = message.data['micOn'] == true;
+            notifyListeners();
+          }
+        }
         break;
       case 'webrtc.answer':
         final from = asString(message.data['from']);
@@ -298,6 +428,7 @@ class MeetingSharerController extends ChangeNotifier {
         _send('room.bind', data: {'roomNo': roomNo});
         if (sharing) {
           _send('share.start', data: {'quality': 'hd'});
+          _sendMediaState();
         }
         notifyListeners();
       } catch (_) {
@@ -345,8 +476,32 @@ class MeetingSharerController extends ChangeNotifier {
         unawaited(_closePeer(viewerId));
       }
     };
+    pc.onTrack = (event) {
+      // 观众语音由系统音频设备播放，这里只负责应用扬声器静音状态。
+      if (event.track.kind == 'audio') {
+        event.track.enabled = speakerOn;
+      }
+    };
 
     await pc.addTrack(track, _screenStream!);
+    // 音频 transceiver 必须显式声明为 sendrecv：
+    // 既能下行共享端麦克风，也能上行观众语音，后续换轨无需重新协商。
+    try {
+      final mic = _micTrack;
+      final transceiver = mic != null
+          ? await pc.addTransceiver(
+              track: mic,
+              kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+              init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+            )
+          : await pc.addTransceiver(
+              kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+              init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+            );
+      _micSenders[viewerId] = transceiver.sender;
+    } catch (e) {
+      if (kDebugMode) debugPrint('meeting audio transceiver failed: $e');
+    }
     return pc;
   }
 
@@ -379,7 +534,7 @@ class MeetingSharerController extends ChangeNotifier {
       }
       final pc = await _ensurePeer(viewerId);
       if (pc == null) return;
-      final offer = await pc.createOffer({'offerToReceiveVideo': 0, 'offerToReceiveAudio': 0});
+      final offer = await pc.createOffer({'offerToReceiveVideo': 0, 'offerToReceiveAudio': 1});
       // Safari 对 VP8/VP9 支持不稳定：发送前裁剪 offer，仅保留 H.264 载荷，避免观众端黑屏。
       final sdp = _keepH264Only(offer.sdp ?? '');
       await pc.setLocalDescription(RTCSessionDescription(sdp, 'offer'));
@@ -388,6 +543,8 @@ class MeetingSharerController extends ChangeNotifier {
         'sdp': sdp,
         'type': 'offer',
       });
+      // 让新观众立即拿到共享端当前的麦克风状态。
+      _sendMediaState();
     } catch (e) {
       if (kDebugMode) debugPrint('meeting offer failed: $e');
       await _closePeer(viewerId);
@@ -418,6 +575,7 @@ class MeetingSharerController extends ChangeNotifier {
 
   Future<void> _closePeer(String viewerId) async {
     final pc = _peers.remove(viewerId);
+    _micSenders.remove(viewerId);
     if (pc == null) return;
     try {
       await pc.close();
@@ -488,6 +646,17 @@ class MeetingSharerController extends ChangeNotifier {
       await _screenStream?.dispose();
     } catch (_) {}
     _screenStream = null;
+    try {
+      await _micTrack?.stop();
+    } catch (_) {}
+    _micTrack = null;
+    try {
+      await _micStream?.dispose();
+    } catch (_) {}
+    _micStream = null;
+    micOn = false;
+    _micSenders.clear();
+    _viewerMic.clear();
     if (Platform.isAndroid) {
       try {
         await services.native.stopScreenShareService();
